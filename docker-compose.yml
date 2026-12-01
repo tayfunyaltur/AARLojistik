@@ -27,6 +27,7 @@ services:
     restart: unless-stopped
     profiles:
       - redis
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-aar_redis_dev_password}"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -34,7 +35,7 @@ services:
     networks:
       - aar-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"${REDIS_PASSWORD:-aar_redis_dev_password}\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -50,6 +51,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-aar}:${POSTGRES_PASSWORD:-aar_dev_password}@postgres:5432/${POSTGRES_DB:-aar_logistics}?schema=public
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-aar_redis_dev_password}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-aar_redis_dev_password}@redis:6379
       JWT_SECRET: ${JWT_SECRET:-replace-with-a-64-byte-random-secret}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       TZ: ${TZ:-Europe/Istanbul}
