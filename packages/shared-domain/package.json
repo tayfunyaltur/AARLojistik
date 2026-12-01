@@ -1,0 +1,40 @@
+{
+  "name": "@aar/shared-domain",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./enums": {
+      "types": "./src/enums.ts",
+      "default": "./src/enums.ts"
+    },
+    "./normalization": {
+      "types": "./src/normalization.ts",
+      "default": "./src/normalization.ts"
+    },
+    "./calculations": {
+      "types": "./src/calculations.ts",
+      "default": "./src/calculations.ts"
+    },
+    "./schemas/*": {
+      "types": "./src/schemas/*.schema.ts",
+      "default": "./src/schemas/*.schema.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "decimal.js": "^10.4.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
