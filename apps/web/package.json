@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@aar/shared-domain": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
     "axios": "^1.7.9",
     "clsx": "^2.1.1",
     "jspdf": "^2.5.2",
