@@ -88,15 +88,16 @@ jobs:
           script_stop: true
           script: |
             set -eu
+            exec 2>&1
+            export GIT_TERMINAL_PROMPT=0
 
             fail() {
               echo "[deploy] ERROR: $1"
-              echo "[deploy] ERROR: $1" >&2
               exit 1
             }
 
-            cleanup() {
-              git remote set-url origin "$REPO_URL" 2>/dev/null || true
+            git_cmd() {
+              git -c safe.directory="$DEPLOY_PATH" "$@"
             }
 
             echo "[deploy] Checking prerequisites (git, docker, docker compose) and $DEPLOY_PATH..."
@@ -107,7 +108,6 @@ jobs:
             mkdir -p "$DEPLOY_PATH" || fail "Unable to create $DEPLOY_PATH."
             [ -w "$DEPLOY_PATH" ] || fail "Deploy user does not have write permission to $DEPLOY_PATH."
             cd "$DEPLOY_PATH"
-            trap cleanup EXIT
 
             AUTH_REPO_URL="$REPO_URL"
             if [ -n "${GITHUB_TOKEN:-}" ]; then
@@ -116,16 +116,18 @@ jobs:
 
             echo "[deploy] Syncing main branch into $DEPLOY_PATH..."
             if [ ! -d ".git" ]; then
-              git init
-              git remote add origin "$AUTH_REPO_URL"
-              git fetch --depth 1 origin main
-              git checkout -B main origin/main
-            else
-              git remote set-url origin "$AUTH_REPO_URL"
-              git fetch origin main
-              git reset --hard origin/main
+              git_cmd init || fail "Failed to initialize git repository in $DEPLOY_PATH."
             fi
-            git remote set-url origin "$REPO_URL"
+
+            if git_cmd remote get-url origin >/dev/null 2>&1; then
+              git_cmd remote set-url origin "$REPO_URL" || fail "Failed to update origin remote URL."
+            else
+              git_cmd remote add origin "$REPO_URL" || fail "Failed to add origin remote."
+            fi
+
+            git_cmd -c credential.helper= fetch --depth 1 "$AUTH_REPO_URL" +refs/heads/main:refs/remotes/origin/main || fail "Failed to fetch main branch from $REPO_URL."
+            git_cmd checkout -f -B main origin/main || fail "Failed to checkout main branch."
+            git_cmd reset --hard origin/main || fail "Failed to reset working tree to origin/main."
 
             echo "[deploy] Verifying $DEPLOY_PATH/.env..."
             if [ ! -f "$DEPLOY_PATH/.env" ]; then
