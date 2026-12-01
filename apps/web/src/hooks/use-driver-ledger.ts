@@ -191,12 +191,12 @@ export function useCreateDriverLedgerEntry(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: driverLedgerKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['reports'] }),
       ]);
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -231,12 +231,12 @@ export function useUpdateDriverLedgerEntry(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: driverLedgerKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['reports'] }),
       ]);
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -255,12 +255,12 @@ export function useDeleteDriverLedgerEntry(
       }
     },
     ...options,
-    onSuccess: async (data, id, context) => {
+    onSuccess: async (data, id, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: driverLedgerKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['reports'] }),
       ]);
-      await options?.onSuccess?.(data, id, context);
+      await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });
 }
@@ -295,14 +295,14 @@ export function useRunAutoSalaryAccrual(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       if (!variables?.dryRun) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: driverLedgerKeys.all }),
           queryClient.invalidateQueries({ queryKey: ['reports'] }),
         ]);
       }
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
