@@ -49,6 +49,28 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
+      - name: Validate deployment secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+        run: |
+          missing=""
+          if [ -z "$DEPLOY_HOST" ]; then
+            missing="$missing DEPLOY_HOST"
+          fi
+          if [ -z "$DEPLOY_USER" ]; then
+            missing="$missing DEPLOY_USER"
+          fi
+          if [ -z "$DEPLOY_SSH_KEY" ] && [ -z "$DEPLOY_PASSWORD" ]; then
+            missing="$missing DEPLOY_SSH_KEY|DEPLOY_PASSWORD"
+          fi
+          if [ -n "$missing" ]; then
+            echo "ERROR: Missing required GitHub Actions secrets:$missing" >&2
+            exit 1
+          fi
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
@@ -62,51 +84,80 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           password: ${{ secrets.DEPLOY_PASSWORD }}
           envs: DEPLOY_PATH,REPO_URL,GITHUB_TOKEN
+          command_timeout: 20m
           script_stop: true
           script: |
-            set -euo pipefail
+            set -eu
 
-            mkdir -p "$DEPLOY_PATH"
+            fail() {
+              echo "[deploy] ERROR: $1"
+              echo "[deploy] ERROR: $1" >&2
+              exit 1
+            }
+
+            cleanup() {
+              git remote set-url origin "$REPO_URL" 2>/dev/null || true
+            }
+
+            echo "[deploy] Checking prerequisites (git, docker, docker compose) and $DEPLOY_PATH..."
+            command -v git >/dev/null 2>&1 || fail "git is not installed on target host."
+            command -v docker >/dev/null 2>&1 || fail "docker is not installed on target host."
+            docker compose version >/dev/null 2>&1 || fail "docker compose plugin is not available on target host."
+
+            mkdir -p "$DEPLOY_PATH" || fail "Unable to create $DEPLOY_PATH."
+            [ -w "$DEPLOY_PATH" ] || fail "Deploy user does not have write permission to $DEPLOY_PATH."
             cd "$DEPLOY_PATH"
+            trap cleanup EXIT
 
             AUTH_REPO_URL="$REPO_URL"
             if [ -n "${GITHUB_TOKEN:-}" ]; then
-              AUTH_REPO_URL="${REPO_URL/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
+              AUTH_REPO_URL="https://x-access-token:${GITHUB_TOKEN}@${REPO_URL#https://}"
             fi
 
+            echo "[deploy] Syncing main branch into $DEPLOY_PATH..."
             if [ ! -d ".git" ]; then
-              git clone --branch main --single-branch "$AUTH_REPO_URL" .
-              git remote set-url origin "$REPO_URL"
+              git init
+              git remote add origin "$AUTH_REPO_URL"
+              git fetch --depth 1 origin main
+              git checkout -B main origin/main
             else
               git remote set-url origin "$AUTH_REPO_URL"
               git fetch origin main
               git reset --hard origin/main
-              git remote set-url origin "$REPO_URL"
             fi
+            git remote set-url origin "$REPO_URL"
 
+            echo "[deploy] Verifying $DEPLOY_PATH/.env..."
             if [ ! -f "$DEPLOY_PATH/.env" ]; then
-              echo "ERROR: Missing $DEPLOY_PATH/.env on target host. Create it before deploying." >&2
-              exit 1
+              fail "Missing $DEPLOY_PATH/.env on target host. Create it before deploying."
             fi
 
+            echo "[deploy] Building api and web images..."
             docker compose build --pull api web
+
+            echo "[deploy] Starting containers..."
             docker compose up -d --remove-orphans
 
+            echo "[deploy] Running database migrations..."
             docker compose exec -T api pnpm --filter @aar/database db:deploy
 
-            for attempt in $(seq 1 30); do
+            echo "[deploy] Waiting for aar-api (healthy) and aar-web (running)..."
+            attempt=1
+            while [ "$attempt" -le 30 ]; do
               api_status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' aar-api 2>/dev/null || echo "missing")"
               web_status="$(docker inspect -f '{{.State.Status}}' aar-web 2>/dev/null || echo "missing")"
               if [ "$api_status" = "healthy" ] && [ "$web_status" = "running" ]; then
                 break
               fi
               if [ "$attempt" -eq 30 ]; then
-                echo "ERROR: Services failed to become ready (api=$api_status, web=$web_status)." >&2
-                docker compose ps
-                exit 1
+                docker compose ps || true
+                docker compose logs --tail=50 api web || true
+                fail "Services failed to become ready (api=$api_status, web=$web_status)."
               fi
+              attempt=$((attempt + 1))
               sleep 2
             done
 
+            echo "[deploy] Services are ready (api=$api_status, web=$web_status)."
             docker compose ps
             docker image prune -f
