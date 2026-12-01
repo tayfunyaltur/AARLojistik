@@ -1,0 +1,112 @@
+name: Deploy Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @aar/database db:generate
+
+      - name: Build workspace
+        run: pnpm build
+
+      - name: Run tests
+        run: pnpm test
+
+  deploy:
+    name: Deploy to VPS
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/opt/aar-lojistik' }}
+          REPO_URL: https://github.com/${{ github.repository }}.git
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          password: ${{ secrets.DEPLOY_PASSWORD }}
+          envs: DEPLOY_PATH,REPO_URL,GITHUB_TOKEN
+          script_stop: true
+          script: |
+            set -euo pipefail
+
+            mkdir -p "$DEPLOY_PATH"
+            cd "$DEPLOY_PATH"
+
+            AUTH_REPO_URL="$REPO_URL"
+            if [ -n "${GITHUB_TOKEN:-}" ]; then
+              AUTH_REPO_URL="${REPO_URL/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
+            fi
+
+            if [ ! -d ".git" ]; then
+              git clone --branch main --single-branch "$AUTH_REPO_URL" .
+              git remote set-url origin "$REPO_URL"
+            else
+              git remote set-url origin "$AUTH_REPO_URL"
+              git fetch origin main
+              git reset --hard origin/main
+              git remote set-url origin "$REPO_URL"
+            fi
+
+            if [ ! -f "$DEPLOY_PATH/.env" ]; then
+              echo "ERROR: Missing $DEPLOY_PATH/.env on target host. Create it before deploying." >&2
+              exit 1
+            fi
+
+            docker compose build --pull api web
+            docker compose up -d --remove-orphans
+
+            docker compose exec -T api pnpm --filter @aar/database db:deploy
+
+            for attempt in $(seq 1 30); do
+              api_status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' aar-api 2>/dev/null || echo "missing")"
+              web_status="$(docker inspect -f '{{.State.Status}}' aar-web 2>/dev/null || echo "missing")"
+              if [ "$api_status" = "healthy" ] && [ "$web_status" = "running" ]; then
+                break
+              fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "ERROR: Services failed to become ready (api=$api_status, web=$web_status)." >&2
+                docker compose ps
+                exit 1
+              fi
+              sleep 2
+            done
+
+            docker compose ps
+            docker image prune -f
