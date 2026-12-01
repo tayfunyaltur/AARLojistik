@@ -85,7 +85,7 @@ export class CustomersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id') id: string): Promise<unknown> {
     return this.customersService.findOne(id);
   }
 
@@ -116,7 +116,7 @@ export class CustomersController {
     @Body(new ZodValidationPipe(recordPaymentBodySchema))
     body: RecordCustomerPaymentInput,
     @CurrentUser() user?: AuthenticatedUser,
-  ) {
+  ): Promise<unknown> {
     return this.customersService.recordPayment(id, body, user?.id);
   }
 
@@ -124,7 +124,7 @@ export class CustomersController {
   deletePayment(
     @Param('id') id: string,
     @Param('paymentId') paymentId: string,
-  ) {
+  ): Promise<unknown> {
     return this.customersService.deletePayment(id, paymentId);
   }
 }
