@@ -333,9 +333,9 @@ describe('DriverLedgerService immutability of auto-generated entries', () => {
   function createLedgerHarness() {
     const prismaMock = {
       driverLedger: {
-        findUnique: mock.fn(),
-        update: mock.fn(),
-        delete: mock.fn(),
+        findUnique: mock.fn<(...args: unknown[]) => Promise<unknown>>(),
+        update: mock.fn<(...args: unknown[]) => Promise<unknown>>(),
+        delete: mock.fn<(...args: unknown[]) => Promise<unknown>>(),
       },
     };
     const service = new DriverLedgerService(
