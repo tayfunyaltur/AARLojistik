@@ -211,9 +211,9 @@ export function useCreateVehicle(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await queryClient.invalidateQueries({ queryKey: fleetKeys.vehicles() });
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -236,14 +236,14 @@ export function useUpdateVehicle(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: fleetKeys.vehicles() }),
         queryClient.invalidateQueries({
           queryKey: fleetKeys.vehicleHistory(variables.id),
         }),
       ]);
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -262,9 +262,9 @@ export function useDeleteVehicle(
       }
     },
     ...options,
-    onSuccess: async (data, id, context) => {
+    onSuccess: async (data, id, onMutateResult, context) => {
       await queryClient.invalidateQueries({ queryKey: fleetKeys.vehicles() });
-      await options?.onSuccess?.(data, id, context);
+      await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });
 }
@@ -343,9 +343,9 @@ export function useCreateDriver(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await queryClient.invalidateQueries({ queryKey: fleetKeys.drivers() });
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -368,14 +368,14 @@ export function useUpdateDriver(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: fleetKeys.drivers() }),
         queryClient.invalidateQueries({
           queryKey: fleetKeys.driverSalaryHistory(variables.id),
         }),
       ]);
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
@@ -394,9 +394,9 @@ export function useDeleteDriver(
       }
     },
     ...options,
-    onSuccess: async (data, id, context) => {
+    onSuccess: async (data, id, onMutateResult, context) => {
       await queryClient.invalidateQueries({ queryKey: fleetKeys.drivers() });
-      await options?.onSuccess?.(data, id, context);
+      await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });
 }
@@ -462,14 +462,14 @@ export function useAddDriverSalaryHistory(
       }
     },
     ...options,
-    onSuccess: async (data, variables, context) => {
+    onSuccess: async (data, variables, onMutateResult, context) => {
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: fleetKeys.driverSalaryHistory(variables.driverId),
         }),
         queryClient.invalidateQueries({ queryKey: fleetKeys.drivers() }),
       ]);
-      await options?.onSuccess?.(data, variables, context);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }

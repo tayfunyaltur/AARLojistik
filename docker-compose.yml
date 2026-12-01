@@ -13,6 +13,8 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - aar_pgdata:/var/lib/postgresql/data
+    networks:
+      - aar-network
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aar} -d ${POSTGRES_DB:-aar_logistics}"]
       interval: 5s
@@ -25,15 +27,72 @@ services:
     restart: unless-stopped
     profiles:
       - redis
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-aar_redis_dev_password}"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
       - aar_redisdata:/data
+    networks:
+      - aar-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"${REDIS_PASSWORD:-aar_redis_dev_password}\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: aar-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aar}:${POSTGRES_PASSWORD:-aar_dev_password}@postgres:5432/${POSTGRES_DB:-aar_logistics}?schema=public
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-aar_redis_dev_password}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-aar_redis_dev_password}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:-replace-with-a-64-byte-random-secret}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+      TZ: ${TZ:-Europe/Istanbul}
+      PORT: 3000
+    ports:
+      - "${API_PORT:-3000}:3000"
+    networks:
+      - aar-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('net').connect(3000,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_URL: "${VITE_API_URL:-/api}"
+    container_name: aar-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    networks:
+      - aar-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  aar-network:
+    driver: bridge
 
 volumes:
   aar_pgdata:

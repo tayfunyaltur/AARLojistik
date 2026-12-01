@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentType,
   type ReactNode,
   type TouchEvent,
 } from 'react';
@@ -27,6 +26,7 @@ import {
   Users,
   Wallet,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth, type UserRole } from '../../hooks/use-auth';
@@ -36,7 +36,7 @@ interface NavItem {
   to: string;
   label: string;
   shortLabel?: string;
-  icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+  icon: LucideIcon;
   section: 'primary' | 'secondary';
   adminOnly?: boolean;
   end?: boolean;

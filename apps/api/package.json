@@ -8,7 +8,8 @@
     "start": "nest start",
     "start:prod": "node dist/main",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "nest build && find dist -name '*.spec.js' -exec node --test {} +"
   },
   "dependencies": {
     "@aar/database": "workspace:*",

@@ -1,6 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Prisma } from '@prisma/client';
 
 export * from '@prisma/client';
+export { PrismaClient, Prisma };
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
