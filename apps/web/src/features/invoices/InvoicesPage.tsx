@@ -1,8 +1,10 @@
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -22,6 +24,7 @@ import { useCustomers } from '../../hooks/use-customers';
 import {
   useDeleteInvoice,
   useInvoices,
+  useUpdateInvoiceStatus,
   type InvoiceFilters,
   type InvoiceRecord,
 } from '../../hooks/use-invoices';
@@ -34,6 +37,12 @@ const PAYMENT_STATUS_BADGE_CLASS: Record<InvoicePaymentStatus, string> = {
   OVERDUE: 'border-red-200 bg-red-50 text-red-700',
   CANCELLED: 'border-slate-200 bg-slate-50 text-slate-500 line-through',
 };
+
+const QUICK_PAYMENT_STATUSES: ReadonlyArray<InvoicePaymentStatus> = [
+  InvoicePaymentStatus.UNPAID,
+  InvoicePaymentStatus.PARTIAL,
+  InvoicePaymentStatus.PAID,
+];
 
 function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('tr-TR', {
@@ -60,6 +69,9 @@ function formatDate(iso?: string | null): string {
 }
 
 function resolveRemaining(invoice: InvoiceRecord): number {
+  if (invoice.paymentStatus === InvoicePaymentStatus.PAID) {
+    return 0;
+  }
   if (invoice.remainingAmount !== undefined) {
     return invoice.remainingAmount;
   }
@@ -92,6 +104,7 @@ export function InvoicesPage() {
     null,
   );
   const [actionError, setActionError] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
   const queryFilters = useMemo<InvoiceFilters>(
     () => ({
@@ -106,6 +119,7 @@ export function InvoicesPage() {
   const invoicesQuery = useInvoices(queryFilters);
   const customersQuery = useCustomers({ limit: 200 });
   const deleteInvoice = useDeleteInvoice();
+  const updateInvoiceStatus = useUpdateInvoiceStatus();
 
   const customerNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -159,23 +173,54 @@ export function InvoicesPage() {
     setIsFormOpen(true);
   };
 
-  const handleDeleteInvoice = async (invoice: InvoiceRecord) => {
-    const confirmed = window.confirm(
-      `${invoice.invoiceNo} numaralı faturayı silmek istediğinize emin misiniz?`,
-    );
-    if (!confirmed) {
-      return;
-    }
+  const handleQuickStatusChange = useCallback(
+    async (invoice: InvoiceRecord, nextStatus: InvoicePaymentStatus) => {
+      if (invoice.paymentStatus === nextStatus) {
+        return;
+      }
 
-    setActionError(null);
-    try {
-      await deleteInvoice.mutateAsync(invoice.id);
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Fatura silinemedi.';
-      setActionError(message);
-    }
-  };
+      setActionError(null);
+      setUpdatingStatusId(invoice.id);
+      try {
+        await updateInvoiceStatus.mutateAsync({
+          id: invoice.id,
+          paymentStatus: nextStatus,
+        });
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : 'Fatura durumu güncellenemedi.';
+        setActionError(message);
+      } finally {
+        setUpdatingStatusId((current) =>
+          current === invoice.id ? null : current,
+        );
+      }
+    },
+    [updateInvoiceStatus],
+  );
+
+  const handleDeleteInvoice = useCallback(
+    async (invoice: InvoiceRecord) => {
+      const confirmed = window.confirm(
+        `${invoice.invoiceNo} numaralı faturayı silmek istediğinize emin misiniz?`,
+      );
+      if (!confirmed) {
+        return;
+      }
+
+      setActionError(null);
+      try {
+        await deleteInvoice.mutateAsync(invoice.id);
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : 'Fatura silinemedi.';
+        setActionError(message);
+      }
+    },
+    [deleteInvoice],
+  );
 
   const columns = useMemo<ReadonlyArray<AdaptiveColumn<InvoiceRecord>>>(
     () => [
@@ -216,16 +261,43 @@ export function InvoicesPage() {
         header: 'Ödeme Durumu',
         sortValue: (invoice) =>
           INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus],
-        render: (invoice) => (
-          <span
-            className={clsx(
-              'inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium',
-              PAYMENT_STATUS_BADGE_CLASS[invoice.paymentStatus],
-            )}
-          >
-            {INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus]}
-          </span>
-        ),
+        render: (invoice) => {
+          const isUpdating =
+            updatingStatusId === invoice.id || updateInvoiceStatus.isPending;
+          const isQuickStatus = QUICK_PAYMENT_STATUSES.includes(
+            invoice.paymentStatus,
+          );
+
+          return (
+            <select
+              value={invoice.paymentStatus}
+              disabled={isUpdating}
+              aria-label={`${invoice.invoiceNo} ödeme durumu`}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                void handleQuickStatusChange(
+                  invoice,
+                  event.target.value as InvoicePaymentStatus,
+                );
+              }}
+              className={clsx(
+                'cursor-pointer rounded border px-2 py-0.5 text-xs font-medium transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-slate-900/20 disabled:cursor-wait disabled:opacity-60',
+                PAYMENT_STATUS_BADGE_CLASS[invoice.paymentStatus],
+              )}
+            >
+              {!isQuickStatus && (
+                <option value={invoice.paymentStatus} disabled>
+                  {INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus]}
+                </option>
+              )}
+              {QUICK_PAYMENT_STATUSES.map((statusOption) => (
+                <option key={statusOption} value={statusOption}>
+                  {INVOICE_PAYMENT_STATUS_LABELS[statusOption]}
+                </option>
+              ))}
+            </select>
+          );
+        },
       },
       {
         key: 'customer',
@@ -316,11 +388,45 @@ export function InvoicesPage() {
         },
       },
     ],
-    [customerNameById],
+    [
+      customerNameById,
+      handleQuickStatusChange,
+      updateInvoiceStatus.isPending,
+      updatingStatusId,
+    ],
   );
 
   const actions = useMemo<ReadonlyArray<AdaptiveRowAction<InvoiceRecord>>>(
     () => [
+      {
+        id: 'mark-paid',
+        label: 'Ödendi İşaretle',
+        icon: (
+          <CheckCircle2
+            className="h-4 w-4 text-emerald-700"
+            aria-hidden="true"
+          />
+        ),
+        hidden: (invoice) => invoice.paymentStatus === InvoicePaymentStatus.PAID,
+        disabled: (invoice) =>
+          updatingStatusId === invoice.id || updateInvoiceStatus.isPending,
+        onClick: (invoice) => {
+          void handleQuickStatusChange(invoice, InvoicePaymentStatus.PAID);
+        },
+      },
+      {
+        id: 'mark-unpaid',
+        label: 'Ödenmedi Yap',
+        icon: (
+          <RotateCcw className="h-4 w-4 text-amber-700" aria-hidden="true" />
+        ),
+        hidden: (invoice) => invoice.paymentStatus !== InvoicePaymentStatus.PAID,
+        disabled: (invoice) =>
+          updatingStatusId === invoice.id || updateInvoiceStatus.isPending,
+        onClick: (invoice) => {
+          void handleQuickStatusChange(invoice, InvoicePaymentStatus.UNPAID);
+        },
+      },
       {
         id: 'edit',
         label: 'Düzenle',
@@ -338,7 +444,13 @@ export function InvoicesPage() {
         },
       },
     ],
-    [deleteInvoice.isPending],
+    [
+      deleteInvoice.isPending,
+      handleDeleteInvoice,
+      handleQuickStatusChange,
+      updateInvoiceStatus.isPending,
+      updatingStatusId,
+    ],
   );
 
   return (
@@ -550,6 +662,11 @@ export function InvoicesPage() {
             '—';
           const remaining = resolveRemaining(invoice);
           const tripCount = resolveTripCount(invoice);
+          const isStatusUpdating =
+            updatingStatusId === invoice.id || updateInvoiceStatus.isPending;
+          const isQuickStatus = QUICK_PAYMENT_STATUSES.includes(
+            invoice.paymentStatus,
+          );
 
           return (
             <article
@@ -562,14 +679,33 @@ export function InvoicesPage() {
                     <span className="font-mono text-sm font-semibold uppercase text-slate-900">
                       {invoice.invoiceNo}
                     </span>
-                    <span
+                    <select
+                      value={invoice.paymentStatus}
+                      disabled={isStatusUpdating}
+                      aria-label={`${invoice.invoiceNo} ödeme durumu`}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={(event) => {
+                        void handleQuickStatusChange(
+                          invoice,
+                          event.target.value as InvoicePaymentStatus,
+                        );
+                      }}
                       className={clsx(
-                        'inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium',
+                        'cursor-pointer rounded border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-slate-900/20 disabled:cursor-wait disabled:opacity-60',
                         PAYMENT_STATUS_BADGE_CLASS[invoice.paymentStatus],
                       )}
                     >
-                      {INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus]}
-                    </span>
+                      {!isQuickStatus && (
+                        <option value={invoice.paymentStatus} disabled>
+                          {INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus]}
+                        </option>
+                      )}
+                      {QUICK_PAYMENT_STATUSES.map((statusOption) => (
+                        <option key={statusOption} value={statusOption}>
+                          {INVOICE_PAYMENT_STATUS_LABELS[statusOption]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <p className="mt-1 truncate text-sm font-medium text-slate-800">
                     {customerName}
@@ -627,9 +763,40 @@ export function InvoicesPage() {
               </dl>
 
               <div
-                className="no-print mt-3 flex items-center justify-end gap-2 border-t border-slate-100 pt-3"
+                className="no-print mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3"
                 onClick={(event) => event.stopPropagation()}
               >
+                {invoice.paymentStatus === InvoicePaymentStatus.PAID ? (
+                  <button
+                    type="button"
+                    disabled={isStatusUpdating}
+                    onClick={() => {
+                      void handleQuickStatusChange(
+                        invoice,
+                        InvoicePaymentStatus.UNPAID,
+                      );
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50/70 px-3 text-xs font-medium text-amber-800 transition-colors duration-150 hover:bg-amber-100 disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ödenmedi Yap
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isStatusUpdating}
+                    onClick={() => {
+                      void handleQuickStatusChange(
+                        invoice,
+                        InvoicePaymentStatus.PAID,
+                      );
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-medium text-emerald-800 transition-colors duration-150 hover:bg-emerald-100 disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ödendi İşaretle
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openEditForm(invoice)}

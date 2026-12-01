@@ -400,6 +400,9 @@ export class DashboardService {
         },
       }),
       this.prisma.invoice.findMany({
+        where: {
+          paymentStatusLabel: { not: PaymentStatusLabel.PAID },
+        },
         select: {
           customerId: true,
           baseAmount: true,

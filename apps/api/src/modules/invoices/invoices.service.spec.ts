@@ -397,3 +397,79 @@ describe('InvoicesService trip-matching rules', () => {
     );
   });
 });
+
+describe('InvoicesService payment status updates', () => {
+  it('marks invoice as PAID with paidAmount equal to netCollectible and remainingAmount equal to 0', async () => {
+    const { service, txMock } = createInvoicesHarness();
+    const existing = makeInvoiceRecord({
+      id: 'inv-paid-1',
+      baseAmount: 20000,
+      vatRate: 20,
+      withholdMode: WithholdMode.NONE,
+      paymentStatusLabel: PaymentStatusLabel.UNPAID,
+    });
+
+    txMock.invoice.findUnique.mock.mockImplementationOnce(async () => existing);
+    txMock.invoice.update.mock.mockImplementationOnce(async () =>
+      makeInvoiceRecord({
+        ...existing,
+        paymentStatusLabel: PaymentStatusLabel.PAID,
+      }),
+    );
+
+    const updated = await service.update('inv-paid-1', {
+      paymentStatus: 'PAID',
+    });
+
+    const updateArgs = txMock.invoice.update.mock.calls[0]?.arguments[0] as {
+      where: { id: string };
+      data: Prisma.InvoiceUncheckedUpdateInput;
+    };
+    assert.deepEqual(updateArgs.where, { id: 'inv-paid-1' });
+    assert.equal(updateArgs.data.paymentStatusLabel, PaymentStatusLabel.PAID);
+
+    assert.equal(updated.paymentStatus, 'PAID');
+    assert.equal(updated.paymentStatusLabel, PaymentStatusLabel.PAID);
+    assert.equal(updated.netCollectible, 24000);
+    assert.equal(updated.paidAmount, updated.netCollectible);
+    assert.equal(updated.remainingAmount, 0);
+  });
+
+  it('keeps remainingAmount equal to netCollectible and paidAmount equal to 0 for UNPAID and PARTIAL invoices', async () => {
+    const pendingStatuses: Array<PaymentStatusLabel> = [
+      PaymentStatusLabel.UNPAID,
+      PaymentStatusLabel.PARTIAL,
+    ];
+
+    for (const status of pendingStatuses) {
+      const { service, txMock } = createInvoicesHarness();
+      const existing = makeInvoiceRecord({
+        id: `inv-${status.toLowerCase()}`,
+        baseAmount: 20000,
+        vatRate: 20,
+        withholdMode: WithholdMode.NONE,
+        paymentStatusLabel: PaymentStatusLabel.PAID,
+      });
+
+      txMock.invoice.findUnique.mock.mockImplementationOnce(
+        async () => existing,
+      );
+      txMock.invoice.update.mock.mockImplementationOnce(async () =>
+        makeInvoiceRecord({
+          ...existing,
+          paymentStatusLabel: status,
+        }),
+      );
+
+      const updated = await service.update(existing.id, {
+        paymentStatus: status,
+      });
+
+      assert.equal(updated.paymentStatus, status);
+      assert.equal(updated.paymentStatusLabel, status);
+      assert.equal(updated.netCollectible, 24000);
+      assert.equal(updated.paidAmount, 0);
+      assert.equal(updated.remainingAmount, updated.netCollectible);
+    }
+  });
+});

@@ -111,6 +111,8 @@ export interface InvoiceResponse {
   withholdRate: number;
   withholdAmount: number;
   netCollectible: number;
+  paidAmount: number;
+  remainingAmount: number;
 }
 
 export interface PaginatedInvoicesResponse {
@@ -186,6 +188,8 @@ function enrichInvoice(invoice: InvoiceWithRelations): InvoiceResponse {
     withholdMode,
   });
 
+  const isPaid = invoice.paymentStatusLabel === PaymentStatusLabel.PAID;
+
   return {
     id: invoice.id,
     invoiceDate: invoice.invoiceDate,
@@ -208,6 +212,8 @@ function enrichInvoice(invoice: InvoiceWithRelations): InvoiceResponse {
     withholdRate: calc.withholdRate,
     withholdAmount: calc.withholdAmount,
     netCollectible: calc.netCollectible,
+    paidAmount: isPaid ? calc.netCollectible : 0,
+    remainingAmount: isPaid ? 0 : calc.netCollectible,
   };
 }
 
@@ -609,7 +615,7 @@ export class InvoicesService {
 
     if (matchedTrip.status !== PrismaTripStatus.COMPLETED) {
       throw new BadRequestException(
-        'Yalnızca tamamlanmış (COMPLETED) seferler faturalandırılabilir.',
+        'Yalnızca tamamlanmış seferler faturalandırılabilir.',
       );
     }
 

@@ -103,6 +103,18 @@ function getDueBadgeText(daysRemaining: number): string {
   return `${daysRemaining} gün kaldı`;
 }
 
+const TRIP_STATUS_DISPLAY_LABELS: Record<string, string> = {
+  ...TRIP_STATUS_LABELS,
+  WAITING: 'Bekliyor',
+  ON_ROAD: 'Yolda',
+  COMPLETED: 'Tamamlandı',
+  CANCELLED: 'İptal Edildi',
+};
+
+function getTripStatusLabel(status: string): string {
+  return TRIP_STATUS_DISPLAY_LABELS[status] ?? 'Bilinmiyor';
+}
+
 export function DashboardPage() {
   const {
     data: summary,
@@ -419,7 +431,7 @@ export function DashboardPage() {
                       {formatCurrency(trip.freightAmount)}
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      {TRIP_STATUS_LABELS[trip.status] ?? trip.status}
+                      {getTripStatusLabel(trip.status)}
                     </p>
                   </div>
                 </li>
@@ -465,7 +477,7 @@ export function DashboardPage() {
                     </p>
                     <p className="text-[11px] text-slate-500">
                       {INVOICE_PAYMENT_STATUS_LABELS[invoice.paymentStatus] ??
-                        invoice.paymentStatus}
+                        'Bilinmiyor'}
                     </p>
                   </div>
                 </li>
