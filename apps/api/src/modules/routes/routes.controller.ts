@@ -56,12 +56,12 @@ export class RoutesController {
   @Get()
   findAll(
     @Query(new ZodValidationPipe(routeListQuerySchema)) query: RouteListQuery,
-  ) {
+  ): Promise<unknown> {
     return this.routesService.findAll(query);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id') id: string): Promise<unknown> {
     return this.routesService.findOne(id);
   }
 
@@ -69,7 +69,7 @@ export class RoutesController {
   create(
     @Body(new ZodValidationPipe(createRouteBodySchema)) body: CreateRouteInput,
     @CurrentUser() _user?: AuthenticatedUser,
-  ) {
+  ): Promise<unknown> {
     return this.routesService.create(body);
   }
 
@@ -78,7 +78,7 @@ export class RoutesController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(updateRouteBodySchema)) body: UpdateRouteInput,
     @CurrentUser() _user?: AuthenticatedUser,
-  ) {
+  ): Promise<unknown> {
     return this.routesService.update(id, body);
   }
 
@@ -86,7 +86,7 @@ export class RoutesController {
   remove(
     @Param('id') id: string,
     @CurrentUser() _user?: AuthenticatedUser,
-  ) {
+  ): Promise<unknown> {
     return this.routesService.remove(id);
   }
 }
