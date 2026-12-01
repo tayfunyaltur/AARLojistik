@@ -47,6 +47,11 @@ export interface UpdateInvoiceVariables {
   data: UpdateInvoiceDto;
 }
 
+export interface UpdateInvoiceStatusVariables {
+  id: string;
+  paymentStatus: InvoicePaymentStatus;
+}
+
 type InvoicesResponsePayload =
   | InvoiceRecord[]
   | { items: InvoiceRecord[] }
@@ -153,6 +158,30 @@ export function useUpdateInvoice(): UseMutationResult<
     mutationFn: async ({ id, data }) => {
       try {
         const response = await apiClient.patch<InvoiceRecord>(`/invoices/${id}`, data);
+        return response.data;
+      } catch (error: unknown) {
+        throw normalizeApiError(error);
+      }
+    },
+    onSuccess: async () => {
+      await invalidateInvoiceDependents(queryClient);
+    },
+  });
+}
+
+export function useUpdateInvoiceStatus(): UseMutationResult<
+  InvoiceRecord,
+  ApiError,
+  UpdateInvoiceStatusVariables
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation<InvoiceRecord, ApiError, UpdateInvoiceStatusVariables>({
+    mutationFn: async ({ id, paymentStatus }) => {
+      try {
+        const response = await apiClient.patch<InvoiceRecord>(`/invoices/${id}`, {
+          paymentStatus,
+        });
         return response.data;
       } catch (error: unknown) {
         throw normalizeApiError(error);
