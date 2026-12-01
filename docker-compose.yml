@@ -44,6 +44,8 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+      args:
+        VITE_API_URL: "${VITE_API_URL:-/api}"
     container_name: aar-api
     restart: unless-stopped
     depends_on:
@@ -57,6 +59,7 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       TZ: ${TZ:-Europe/Istanbul}
       PORT: 3000
+      WEB_DIST_DIR: /app/apps/web/dist
     ports:
       - "${API_PORT:-3000}:3000"
     networks:
