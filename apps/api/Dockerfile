@@ -10,6 +10,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY packages/tsconfig/package.json ./packages/tsconfig/package.json
 COPY packages/shared-domain/package.json ./packages/shared-domain/package.json
 COPY packages/database/package.json ./packages/database/package.json
+COPY packages/database/prisma/schema.prisma ./packages/database/prisma/schema.prisma
 COPY apps/api/package.json ./apps/api/package.json
 
 RUN pnpm install --frozen-lockfile
