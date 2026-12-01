@@ -96,6 +96,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@aar/shared-domain':
+        specifier: workspace:*
+        version: link:../../packages/shared-domain
       axios:
         specifier: ^1.7.9
         version: 1.21.1
