@@ -25,7 +25,8 @@ export function LoginPage() {
   const passwordId = useId();
   const errorId = useId();
 
-  const fromPath = (location.state as LocationState | null)?.from?.pathname || '/';
+  const rawFromPath = (location.state as LocationState | null)?.from?.pathname;
+  const fromPath = rawFromPath && rawFromPath !== '/login' ? rawFromPath : '/';
 
   useEffect(() => {
     if (isHydrated && isAuthenticated) {
@@ -63,7 +64,7 @@ export function LoginPage() {
     }
   };
 
-  if (!isHydrated && isLoading) {
+  if (!isHydrated && isLoading && !isSubmitting) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-slate-50 px-4">
         <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600">
