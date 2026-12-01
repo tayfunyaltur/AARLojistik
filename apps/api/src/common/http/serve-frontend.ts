@@ -11,6 +11,8 @@ export interface ResolveWebDistDirOptions {
 
 export interface RegisterFrontendStaticOptions {
   webDistDir?: string;
+  cwd?: string;
+  baseDir?: string;
   logger?: Pick<Logger, 'log' | 'warn'>;
 }
 
@@ -49,7 +51,19 @@ export function registerFrontendStatic(
   options?: RegisterFrontendStaticOptions,
 ): boolean {
   const logger = options?.logger ?? new Logger('FrontendStatic');
-  const distDir = resolveWebDistDir({ envDir: options?.webDistDir });
+  let distDir: string | null;
+
+  if (options?.webDistDir !== undefined) {
+    const trimmedDir = options.webDistDir.trim();
+    if (!trimmedDir) {
+      distDir = null;
+    } else {
+      const resolvedDir = path.resolve(options.cwd ?? process.cwd(), trimmedDir);
+      distDir = fs.existsSync(path.join(resolvedDir, 'index.html')) ? resolvedDir : null;
+    }
+  } else {
+    distDir = resolveWebDistDir({ cwd: options?.cwd, baseDir: options?.baseDir });
+  }
 
   if (!distDir) {
     logger.warn('Frontend dist directory not found; skipping static SPA hosting');
