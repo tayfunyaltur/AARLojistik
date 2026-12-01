@@ -3,36 +3,42 @@
   "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
+  "module": "./dist/esm/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
     },
     "./enums": {
       "types": "./dist/enums.d.ts",
+      "import": "./dist/esm/enums.js",
       "require": "./dist/enums.js",
       "default": "./dist/enums.js"
     },
     "./normalization": {
       "types": "./dist/normalization.d.ts",
+      "import": "./dist/esm/normalization.js",
       "require": "./dist/normalization.js",
       "default": "./dist/normalization.js"
     },
     "./calculations": {
       "types": "./dist/calculations.d.ts",
+      "import": "./dist/esm/calculations.js",
       "require": "./dist/calculations.js",
       "default": "./dist/calculations.js"
     },
     "./schemas/*": {
       "types": "./dist/schemas/*.schema.d.ts",
+      "import": "./dist/esm/schemas/*.schema.js",
       "require": "./dist/schemas/*.schema.js",
       "default": "./dist/schemas/*.schema.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.esm.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test dist/__tests__/*.spec.js"
   },
