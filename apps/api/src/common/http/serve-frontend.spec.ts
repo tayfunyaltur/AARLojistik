@@ -134,6 +134,36 @@ describe('registerFrontendStatic', () => {
     }
   });
 
+  it('does not fall back to cwd apps/web/dist when an explicit webDistDir is invalid', () => {
+    const missingDir = createTempDir('aar-missing-explicit-');
+    const fakeWorkspace = createTempDir('aar-workspace-');
+    const fallbackDist = path.join(fakeWorkspace, 'apps', 'web', 'dist');
+    const expressApp = express();
+    const logger = {
+      log: mock.fn(),
+      warn: mock.fn(),
+    };
+
+    try {
+      fs.mkdirSync(fallbackDist, { recursive: true });
+      fs.writeFileSync(path.join(fallbackDist, 'index.html'), indexHtml);
+
+      const registered = registerFrontendStatic(createAppStub(expressApp), {
+        webDistDir: missingDir,
+        cwd: fakeWorkspace,
+        baseDir: fakeWorkspace,
+        logger,
+      });
+
+      assert.equal(registered, false);
+      assert.equal(logger.warn.mock.callCount(), 1);
+      assert.equal(logger.log.mock.callCount(), 0);
+    } finally {
+      fs.rmSync(missingDir, { recursive: true, force: true });
+      fs.rmSync(fakeWorkspace, { recursive: true, force: true });
+    }
+  });
+
   it('serves index.html with Cache-Control: no-cache on root and SPA routes', async () => {
     for (const route of ['/', '/trips', '/customers/123']) {
       const response = await fetch(`${baseUrl}${route}`);
