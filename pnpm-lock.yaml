@@ -47,6 +47,9 @@ importers:
       bcryptjs:
         specifier: ^2.4.3
         version: 2.4.3
+      express:
+        specifier: ^4.21.2
+        version: 4.22.1
       passport:
         specifier: ^0.7.0
         version: 0.7.0
