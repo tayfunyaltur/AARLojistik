@@ -7,7 +7,7 @@ This document covers configuring and operating the GitHub Actions deployment pip
 The workflow runs automatically on every push to `main` and can be triggered manually via `workflow_dispatch`. Concurrent runs are serialized under the `deploy-production` concurrency group (`cancel-in-progress: false`).
 
 1. **verify (`Build and Test`)**: Runs on `ubuntu-latest` with Node.js 20 and pnpm 9.15.0. Installs dependencies (`pnpm install --frozen-lockfile`), generates the Prisma client (`pnpm --filter @aar/database db:generate`), builds all workspace packages (`pnpm build`), and runs the test suite (`pnpm test`).
-2. **deploy (`Deploy to VPS`)**: Runs only if `verify` succeeds. First validates that `DEPLOY_HOST`, `DEPLOY_USER`, and at least one of `DEPLOY_SSH_KEY` or `DEPLOY_PASSWORD` are configured. It then connects to the target VPS over SSH using `appleboy/ssh-action@v1.2.0` (`script_stop: true`), logs `[deploy]` step diagnostics, checks `git`/`docker`/`docker compose` and write permissions on `DEPLOY_PATH`, initializes Git in-place if `.git` is absent (safe even when `.env` already exists in a non-empty directory) and syncs `main`, verifies `.env` exists, rebuilds and restarts `api` and `web`, applies Prisma migrations (`pnpm --filter @aar/database db:deploy`), waits for `aar-api` (`healthy`) and `aar-web` (`running`)—printing `docker compose ps` and `docker compose logs --tail=50 api web` on timeout—and prunes dangling Docker images.
+2. **deploy (`Deploy to VPS`)**: Runs only if `verify` succeeds. First validates that `DEPLOY_HOST`, `DEPLOY_USER`, and at least one of `DEPLOY_SSH_KEY` or `DEPLOY_PASSWORD` are configured. It then connects to the target VPS over SSH using `appleboy/ssh-action@v1.2.0` (`script_stop: true`), streams stderr to stdout (`exec 2>&1`) so all diagnostics appear in order under `[deploy]` logs, checks `git`/`docker`/`docker compose` and write permissions on `DEPLOY_PATH`, initializes Git in-place if `.git` is absent (safe even when `.env` already exists in a non-empty directory), runs Git with `-c safe.directory="$DEPLOY_PATH"` and `GIT_TERMINAL_PROMPT=0`, fetches `main` directly via `GITHUB_TOKEN` without ever writing credentials into `.git/config`, force-checks out and resets `main` safely without disturbing `.env`, verifies `.env` exists, rebuilds and restarts `api` and `web`, applies Prisma migrations (`pnpm --filter @aar/database db:deploy`), waits for `aar-api` (`healthy`) and `aar-web` (`running`)—printing `docker compose ps` and `docker compose logs --tail=50 api web` on timeout—and prunes dangling Docker images.
 
 ## 1. GitHub Repository Secrets
 
@@ -170,6 +170,19 @@ When `appleboy/ssh-action` (`drone-ssh`) fails with `Process exited with status 
   sudo chown -R <DEPLOY_USER>:<DEPLOY_USER> /opt/aar-lojistik
   chmod 600 /opt/aar-lojistik/.env
   ```
+
+### Git Sync Failures (`[deploy] Syncing main branch...`)
+- **Symptom**: `[deploy] ERROR: Failed to fetch main branch from ...`, `[deploy] ERROR: Failed to checkout main branch.`, or `[deploy] ERROR: Failed to reset working tree to origin/main.`
+- **Fix**: Inspect the Git stderr output streamed directly above the `[deploy] ERROR:` line and address the underlying cause:
+  - **Directory ownership / root-owned files**: Although the workflow passes `-c safe.directory="$DEPLOY_PATH"`, files or `.git/` objects owned by `root` (for example from an earlier manual `sudo git` run) will block `fetch`, `checkout`, or `reset`. Reclaim ownership recursively:
+    ```bash
+    sudo chown -R <DEPLOY_USER>:<DEPLOY_USER> /opt/aar-lojistik
+    ```
+  - **Private repository token access**: Confirm `.github/workflows/deploy.yml` grants `permissions: contents: read` and that repository Actions settings allow `GITHUB_TOKEN` read access to the repository.
+  - **Host network or DNS access to `github.com`**: Verify the VPS can resolve and reach GitHub over HTTPS:
+    ```bash
+    curl -fsSI https://github.com
+    ```
 
 ### `DEPLOY_USER` Not in the `docker` Group
 - **Symptom**: `permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock`.
