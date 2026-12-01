@@ -31,12 +31,28 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
+function isValidToken(token: string | null): token is string {
+  if (!token) {
+    return false;
+  }
+  const trimmed = token.trim();
+  return trimmed.length > 0 && trimmed !== 'undefined' && trimmed !== 'null';
+}
+
 export function getStoredToken(): string | null {
   if (typeof window === 'undefined') {
     return null;
   }
   try {
-    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    const raw = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    if (raw === null) {
+      return null;
+    }
+    if (!isValidToken(raw)) {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      return null;
+    }
+    return raw.trim();
   } catch {
     return null;
   }
@@ -46,8 +62,12 @@ export function setStoredToken(token: string): void {
   if (typeof window === 'undefined') {
     return;
   }
+  if (!isValidToken(token)) {
+    clearStoredToken();
+    return;
+  }
   try {
-    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token.trim());
   } catch {
     // Ignore storage quota or private browsing write failures
   }
