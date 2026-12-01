@@ -110,7 +110,7 @@ describe('AuthService', () => {
     });
 
     assert.equal(result.accessToken, 'signed.jwt.token');
-    assert.equal(result.user.username, 'mehmet.yilmaz');
+    assert.deepEqual(result.user, profile);
 
     const findArgs = prismaMock.user.findUnique.mock.calls[0]?.arguments[0] as {
       where: { username: string };
