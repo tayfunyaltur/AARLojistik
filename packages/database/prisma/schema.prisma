@@ -1,0 +1,362 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  USER
+
+  @@map("user_role")
+}
+
+enum TripStatus {
+  WAITING
+  ON_ROAD
+  COMPLETED
+  CANCELLED
+
+  @@map("trip_status")
+}
+
+enum PaymentStatusLabel {
+  UNPAID
+  PARTIAL
+  PAID
+
+  @@map("payment_status_label")
+}
+
+enum ExpenseType {
+  EXPENSE
+  INCOME
+
+  @@map("expense_type")
+}
+
+enum ExpenseCategory {
+  YAKIT
+  BAKIM_ONARIM
+  LASTIK
+  SIGORTA
+  VERGI_MTV
+  OGS_HGS
+  MUAYENE
+  TRAFIK_CEZASI
+  SOFOR_GIDERI
+  OFIS_GIDERI
+  KIRA_LEASING
+  DIGER_GIDER
+  DIGER_GELIR
+
+  @@map("expense_category")
+}
+
+enum ExpenseDocType {
+  INVOICED
+  UNINVOICED
+  UNSPECIFIED
+
+  @@map("expense_doc_type")
+}
+
+enum DriverLedgerType {
+  SALARY_ACCRUAL
+  TRIP_BONUS
+  PER_DIEM
+  ADVANCE
+  SALARY_PAYMENT
+  DEDUCTION
+
+  @@map("driver_ledger_type")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  username     String    @unique @db.VarChar(50)
+  fullName     String    @map("full_name") @db.VarChar(120)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  role         UserRole  @default(USER)
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdById  String?   @map("created_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy            User?             @relation("UserCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers         User[]            @relation("UserCreatedBy")
+  createdCustomers     Customer[]        @relation("CustomerCreatedBy")
+  createdTrips         Trip[]            @relation("TripCreatedBy")
+  createdInvoices      Invoice[]         @relation("InvoiceCreatedBy")
+  createdPayments      CustomerPayment[] @relation("CustomerPaymentCreatedBy")
+  createdExpenses      Expense[]         @relation("ExpenseCreatedBy")
+  createdDriverLedgers DriverLedger[]    @relation("DriverLedgerCreatedBy")
+
+  @@index([role])
+  @@index([isActive])
+  @@index([createdById])
+  @@map("users")
+}
+
+model TripSequence {
+  year    Int @id
+  lastSeq Int @default(0) @map("last_seq")
+
+  @@map("trip_sequences")
+}
+
+model Customer {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @db.VarChar(160)
+  normalizedName String   @unique @map("normalized_name") @db.VarChar(160)
+  phone          String?  @db.VarChar(30)
+  taxInfo        String?  @map("tax_info") @db.VarChar(160)
+  note           String?  @db.Text
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy User?             @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  routes    Route[]
+  trips     Trip[]
+  invoices  Invoice[]
+  payments  CustomerPayment[]
+
+  @@index([createdById])
+  @@map("customers")
+}
+
+model Route {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  fromLocation String   @map("from_location") @db.VarChar(120)
+  toLocation   String   @map("to_location") @db.VarChar(120)
+  ratePerKg    Decimal  @map("rate_per_kg") @db.Decimal(12, 4)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  trips    Trip[]
+
+  @@index([customerId])
+  @@index([customerId, fromLocation, toLocation])
+  @@map("routes")
+}
+
+model Driver {
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String    @db.VarChar(120)
+  normalizedName  String    @unique @map("normalized_name") @db.VarChar(120)
+  phone           String?   @db.VarChar(30)
+  licenseClass    String?   @map("license_class") @db.VarChar(20)
+  startDate       DateTime  @map("start_date") @db.Date
+  currentSalary   Decimal   @map("current_salary") @db.Decimal(14, 2)
+  payDay          Int       @map("pay_day") @db.SmallInt
+  firstAutoPeriod String?   @map("first_auto_period") @db.Char(7)
+  endDate         DateTime? @map("end_date") @db.Date
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  salaryHistory     DriverSalaryHistory[]
+  currentVehicle    Vehicle?                   @relation("VehicleCurrentDriver")
+  assignmentHistory VehicleAssignmentHistory[]
+  trips             Trip[]
+  ledgerEntries     DriverLedger[]
+
+  @@index([endDate])
+  @@map("drivers")
+}
+
+model DriverSalaryHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  driverId      String   @map("driver_id") @db.Uuid
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  salary        Decimal  @db.Decimal(14, 2)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@unique([driverId, effectiveFrom])
+  @@index([driverId])
+  @@map("driver_salary_history")
+}
+
+model Vehicle {
+  id              String   @id @default(uuid()) @db.Uuid
+  plate           String   @db.VarChar(20)
+  plateKey        String   @unique @map("plate_key") @db.VarChar(20)
+  currentDriverId String?  @unique @map("current_driver_id") @db.Uuid
+  description     String?  @db.Text
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  currentDriver     Driver?                    @relation("VehicleCurrentDriver", fields: [currentDriverId], references: [id], onDelete: Restrict)
+  assignmentHistory VehicleAssignmentHistory[]
+  trips             Trip[]
+  expenses          Expense[]
+  driverLedgers     DriverLedger[]
+
+  @@map("vehicles")
+}
+
+model VehicleAssignmentHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  vehicleId     String   @map("vehicle_id") @db.Uuid
+  driverId      String?  @map("driver_id") @db.Uuid
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  note          String?  @db.Text
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: Restrict)
+
+  @@index([vehicleId, effectiveFrom])
+  @@index([driverId])
+  @@map("vehicle_assignment_history")
+}
+
+model Trip {
+  id                 String     @id @default(uuid()) @db.Uuid
+  tripNo             String     @unique @map("trip_no") @db.VarChar(20)
+  tripDate           DateTime   @map("trip_date") @db.Timestamptz(6)
+  fromLocation       String     @map("from_location") @db.VarChar(120)
+  toLocation         String     @map("to_location") @db.VarChar(120)
+  customerId         String     @map("customer_id") @db.Uuid
+  routeId            String?    @map("route_id") @db.Uuid
+  vehicleId          String?    @map("vehicle_id") @db.Uuid
+  plateSnapshot      String?    @map("plate_snapshot") @db.VarChar(20)
+  driverId           String?    @map("driver_id") @db.Uuid
+  driverNameSnapshot String?    @map("driver_name_snapshot") @db.VarChar(120)
+  loadDesc           String?    @map("load_desc") @db.VarChar(255)
+  weightKg           Decimal?   @map("weight_kg") @db.Decimal(12, 3)
+  ratePerKg          Decimal?   @map("rate_per_kg") @db.Decimal(12, 4)
+  freightAmount      Decimal    @map("freight_amount") @db.Decimal(14, 2)
+  vatRate            Int        @default(20) @map("vat_rate") @db.SmallInt
+  withholdMode       String     @default("NONE") @map("withhold_mode") @db.VarChar(10)
+  status             TripStatus @default(WAITING)
+  createdById        String?    @map("created_by_id") @db.Uuid
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  route     Route?    @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  vehicle   Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver    Driver?   @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  createdBy User?     @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  invoice   Invoice?
+  expenses  Expense[]
+
+  @@index([tripDate])
+  @@index([customerId])
+  @@index([routeId])
+  @@index([vehicleId])
+  @@index([driverId])
+  @@index([status])
+  @@index([createdById])
+  @@map("trips")
+}
+
+model Invoice {
+  id                 String             @id @default(uuid()) @db.Uuid
+  invoiceDate        DateTime           @map("invoice_date") @db.Date
+  invoiceNo          String             @map("invoice_no") @db.VarChar(60)
+  normalizedNo       String             @unique @map("normalized_no") @db.VarChar(60)
+  customerId         String             @map("customer_id") @db.Uuid
+  tripId             String?            @unique @map("trip_id") @db.Uuid
+  baseAmount         Decimal            @map("base_amount") @db.Decimal(14, 2)
+  vatRate            Int                @default(20) @map("vat_rate") @db.SmallInt
+  withholdMode       String             @default("NONE") @map("withhold_mode") @db.VarChar(10)
+  paymentStatusLabel PaymentStatusLabel @default(UNPAID) @map("payment_status_label")
+  createdById        String?            @map("created_by_id") @db.Uuid
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  createdBy User?    @relation("InvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([invoiceDate])
+  @@index([customerId])
+  @@index([paymentStatusLabel])
+  @@index([createdById])
+  @@map("invoices")
+}
+
+model CustomerPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  paymentDate DateTime @map("payment_date") @db.Date
+  amount      Decimal  @db.Decimal(14, 2)
+  note        String?  @db.Text
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy User?    @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([customerId, paymentDate])
+  @@index([createdById])
+  @@map("customer_payments")
+}
+
+model Expense {
+  id          String          @id @default(uuid()) @db.Uuid
+  expenseDate DateTime        @map("expense_date") @db.Date
+  type        ExpenseType
+  category    ExpenseCategory
+  vehicleId   String?         @map("vehicle_id") @db.Uuid
+  plateRef    String?         @map("plate_ref") @db.VarChar(20)
+  tripId      String?         @map("trip_id") @db.Uuid
+  docType     ExpenseDocType  @default(UNSPECIFIED) @map("doc_type")
+  firmName    String?         @map("firm_name") @db.VarChar(160)
+  invoiceNo   String?         @map("invoice_no") @db.VarChar(60)
+  vatAmount   Decimal         @default(0) @map("vat_amount") @db.Decimal(14, 2)
+  amount      Decimal         @db.Decimal(14, 2)
+  description String?         @db.Text
+  createdById String?         @map("created_by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  createdBy User?    @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([expenseDate])
+  @@index([type, category])
+  @@index([vehicleId])
+  @@index([tripId])
+  @@index([createdById])
+  @@map("expenses")
+}
+
+model DriverLedger {
+  id              String           @id @default(uuid()) @db.Uuid
+  driverId        String           @map("driver_id") @db.Uuid
+  entryDate       DateTime         @map("entry_date") @db.Date
+  type            DriverLedgerType
+  vehicleId       String?          @map("vehicle_id") @db.Uuid
+  plateRef        String?          @map("plate_ref") @db.VarChar(20)
+  amount          Decimal          @db.Decimal(14, 2)
+  period          String?          @db.Char(7)
+  isAutoGenerated Boolean          @default(false) @map("is_auto_generated")
+  note            String?          @db.Text
+  createdById     String?          @map("created_by_id") @db.Uuid
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  driver    Driver   @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  createdBy User?    @relation("DriverLedgerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([driverId, entryDate])
+  @@index([driverId, type])
+  @@index([vehicleId])
+  @@index([createdById])
+  @@map("driver_ledger")
+}
