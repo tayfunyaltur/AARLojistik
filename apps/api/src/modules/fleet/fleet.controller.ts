@@ -90,7 +90,7 @@ const addSalaryHistoryBodySchema = z.object({
 @ApiTags('Fleet')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Controller('fleet')
+@Controller(['', 'fleet'])
 export class FleetController {
   constructor(
     private readonly vehiclesService: VehiclesService,
