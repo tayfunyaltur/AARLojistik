@@ -720,10 +720,28 @@ export class ReportsService {
         continue;
       }
 
-      const tripRef = exp.tripId
-        ? matchedTripVehicleMap.get(exp.tripId) ??
-          ('trip' in exp && exp.trip ? exp.trip : null)
-        : null;
+      let tripRef: { vehicleId: string | null; plateSnapshot: string | null } | null = null;
+      if (exp.tripId) {
+        const matched = matchedTripVehicleMap.get(exp.tripId);
+        if (matched) {
+          tripRef = matched;
+        } else if (
+          'trip' in exp &&
+          exp.trip !== null &&
+          typeof exp.trip === 'object' &&
+          'vehicleId' in exp.trip &&
+          'plateSnapshot' in exp.trip
+        ) {
+          tripRef = {
+            vehicleId:
+              typeof exp.trip.vehicleId === 'string' ? exp.trip.vehicleId : null,
+            plateSnapshot:
+              typeof exp.trip.plateSnapshot === 'string'
+                ? exp.trip.plateSnapshot
+                : null,
+          };
+        }
+      }
 
       const acc = ensureAccumulator(
         exp.vehicleId ?? tripRef?.vehicleId ?? null,
@@ -1316,9 +1334,13 @@ export class ReportsService {
     }
 
     if (type === 'general') {
+      const generalFilters: GeneralReportFilterInput = {
+        ...filters,
+        mode: filters.mode === 'trip' ? undefined : filters.mode,
+      };
       return format === 'csv'
-        ? this.exportGeneralReportCsv(filters)
-        : this.exportGeneralReportJson(filters);
+        ? this.exportGeneralReportCsv(generalFilters)
+        : this.exportGeneralReportJson(generalFilters);
     }
 
     throw new BadRequestException('Desteklenmeyen rapor türü.');
