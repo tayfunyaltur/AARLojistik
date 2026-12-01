@@ -7,7 +7,7 @@ This document covers configuring and operating the GitHub Actions deployment pip
 The workflow runs automatically on every push to `main` and can be triggered manually via `workflow_dispatch`. Concurrent runs are serialized under the `deploy-production` concurrency group (`cancel-in-progress: false`).
 
 1. **verify (`Build and Test`)**: Runs on `ubuntu-latest` with Node.js 20 and pnpm 9.15.0. Installs dependencies (`pnpm install --frozen-lockfile`), generates the Prisma client (`pnpm --filter @aar/database db:generate`), builds all workspace packages (`pnpm build`), and runs the test suite (`pnpm test`).
-2. **deploy (`Deploy to VPS`)**: Runs only if `verify` succeeds. Connects to the target VPS over SSH using `appleboy/ssh-action@v1.2.0`, syncs `main` into `DEPLOY_PATH`, verifies `.env` exists, rebuilds and restarts `api` and `web`, applies Prisma migrations (`pnpm --filter @aar/database db:deploy`), waits for `aar-api` (`healthy`) and `aar-web` (`running`), and prunes dangling Docker images.
+2. **deploy (`Deploy to VPS`)**: Runs only if `verify` succeeds. First validates that `DEPLOY_HOST`, `DEPLOY_USER`, and at least one of `DEPLOY_SSH_KEY` or `DEPLOY_PASSWORD` are configured. It then connects to the target VPS over SSH using `appleboy/ssh-action@v1.2.0` (`script_stop: true`), logs `[deploy]` step diagnostics, checks `git`/`docker`/`docker compose` and write permissions on `DEPLOY_PATH`, initializes Git in-place if `.git` is absent (safe even when `.env` already exists in a non-empty directory) and syncs `main`, verifies `.env` exists, rebuilds and restarts `api` and `web`, applies Prisma migrations (`pnpm --filter @aar/database db:deploy`), waits for `aar-api` (`healthy`) and `aar-web` (`running`)—printing `docker compose ps` and `docker compose logs --tail=50 api web` on timeout—and prunes dangling Docker images.
 
 ## 1. GitHub Repository Secrets
 
@@ -153,3 +153,37 @@ docker compose ps
 ```
 
 > Note: Prisma migrations applied by `db:deploy` are not automatically rolled back by `git reset`. If the faulty release included destructive schema changes, restore the database from a backup before bringing the previous application version back up.
+
+## 5. Troubleshooting SSH Deployment Failures
+
+When `appleboy/ssh-action` (`drone-ssh`) fails with `Process exited with status 1`, check the `[deploy]` log lines in the **Deploy via SSH** step to pinpoint which phase aborted:
+
+### Missing or Misconfigured GitHub Actions Secrets
+- **Symptom**: The `Validate deployment secrets` step fails with `ERROR: Missing required GitHub Actions secrets: ...`, or `drone-ssh` fails to authenticate.
+- **Fix**: Verify `DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` (or `DEPLOY_PASSWORD`) under **Settings > Secrets and variables > Actions**. Ensure `DEPLOY_SSH_KEY` contains the full private key including `BEGIN`/`END` lines and that the matching public key is in `~<DEPLOY_USER>/.ssh/authorized_keys` on the VPS.
+
+### Missing `.env` File or Directory Permissions
+- **Symptom**: `[deploy] ERROR: Missing /opt/aar-lojistik/.env on target host` or `[deploy] ERROR: Deploy user does not have write permission to /opt/aar-lojistik`.
+- **Fix**: Ensure `$DEPLOY_PATH` is owned by `DEPLOY_USER` and contains a valid `.env` file:
+  ```bash
+  sudo mkdir -p /opt/aar-lojistik
+  sudo chown -R <DEPLOY_USER>:<DEPLOY_USER> /opt/aar-lojistik
+  chmod 600 /opt/aar-lojistik/.env
+  ```
+
+### `DEPLOY_USER` Not in the `docker` Group
+- **Symptom**: `permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock`.
+- **Fix**: Add `DEPLOY_USER` to the `docker` group on the VPS and start a new SSH session (re-running the workflow opens a fresh session):
+  ```bash
+  sudo usermod -aG docker <DEPLOY_USER>
+  ```
+
+### Container Healthcheck or Startup Failures
+- **Symptom**: `[deploy] ERROR: Services failed to become ready (api=..., web=...)`. The workflow automatically prints `docker compose ps` and the last 50 log lines of `api` and `web`.
+- **Fix**: SSH into the VPS and inspect full container logs and status:
+  ```bash
+  cd /opt/aar-lojistik
+  docker compose ps
+  docker compose logs --tail=200 api web
+  ```
+  Common causes include an invalid `POSTGRES_PASSWORD` (mismatched with an existing `aar_pgdata` volume), a missing `JWT_SECRET`, or a failed Prisma migration.
