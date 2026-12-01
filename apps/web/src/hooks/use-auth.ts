@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import {
+  ApiError,
   apiClient,
   clearStoredToken,
   getStoredToken,
@@ -30,7 +31,8 @@ export interface LoginCredentials {
 }
 
 export interface LoginResponse {
-  token: string;
+  accessToken?: string;
+  token?: string;
   user: AuthUser;
 }
 
@@ -60,6 +62,8 @@ export interface AuthStoreState {
   clearError: () => void;
 }
 
+let hydratePromise: Promise<AuthUser | null> | null = null;
+
 export const useAuthStore = create<AuthStoreState>((set, get) => ({
   user: null,
   token: getStoredToken(),
@@ -68,6 +72,10 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
   error: null,
 
   hydrate: async (signal?: AbortSignal) => {
+    if (hydratePromise) {
+      return hydratePromise;
+    }
+
     const token = getStoredToken();
     if (!token) {
       set({ user: null, token: null, isLoading: false, isHydrated: true });
@@ -76,30 +84,40 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
     set({ token, isLoading: true, error: null });
 
-    try {
-      const response = await apiClient.get<AuthUser | AuthMeWrappedResponse>('/auth/me', {
-        signal,
-      });
-      const user = extractAuthUser(response.data);
-      set({ user, token, isLoading: false, isHydrated: true, error: null });
-      return user;
-    } catch (error: unknown) {
-      if (isCanceledError(error)) {
-        set({ isLoading: false });
-        return get().user;
-      }
+    hydratePromise = (async () => {
+      try {
+        const response = await apiClient.get<AuthUser | AuthMeWrappedResponse>('/auth/me', {
+          signal,
+        });
+        const user = extractAuthUser(response.data);
+        if (getStoredToken() !== token) {
+          set({ isLoading: false, isHydrated: true });
+          return get().user;
+        }
+        set({ user, token, isLoading: false, isHydrated: true, error: null });
+        return user;
+      } catch (error: unknown) {
+        if (isCanceledError(error)) {
+          set({ isLoading: false, isHydrated: true });
+          return get().user;
+        }
 
-      clearStoredToken();
-      const apiError = normalizeApiError(error);
-      set({
-        user: null,
-        token: null,
-        isLoading: false,
-        isHydrated: true,
-        error: apiError.status === 401 ? null : apiError.message,
-      });
-      return null;
-    }
+        clearStoredToken();
+        const apiError = normalizeApiError(error);
+        set({
+          user: null,
+          token: null,
+          isLoading: false,
+          isHydrated: true,
+          error: apiError.status === 401 ? null : apiError.message,
+        });
+        return null;
+      } finally {
+        hydratePromise = null;
+      }
+    })();
+
+    return hydratePromise;
   },
 
   login: async (credentials: LoginCredentials) => {
@@ -107,7 +125,14 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
     try {
       const response = await apiClient.post<LoginResponse>('/auth/login', credentials);
-      const { token, user } = response.data;
+      const rawToken = response.data.accessToken ?? response.data.token;
+      const token = rawToken?.trim();
+      const user = response.data.user;
+
+      if (!token || token === 'undefined' || token === 'null' || !user) {
+        throw new ApiError('Oturum bilgileri alınamadı. Lütfen tekrar deneyin.');
+      }
+
       setStoredToken(token);
       set({
         user,
@@ -194,17 +219,10 @@ export function useAuth(): UseAuthReturn {
   const clearError = useAuthStore((state) => state.clearError);
 
   useEffect(() => {
-    if (isHydrated || isLoading) {
-      return;
+    if (!isHydrated) {
+      void hydrate();
     }
-
-    const controller = new AbortController();
-    void hydrate(controller.signal);
-
-    return () => {
-      controller.abort();
-    };
-  }, [hydrate, isHydrated, isLoading]);
+  }, [hydrate, isHydrated]);
 
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const isAdmin = user?.role === 'ADMIN' || isSuperAdmin;

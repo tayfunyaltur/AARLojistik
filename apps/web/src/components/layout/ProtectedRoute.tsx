@@ -48,7 +48,7 @@ export function ProtectedRoute({
     return (
       <Navigate
         to={redirectTo}
-        state={{ from: location }}
+        state={location.pathname === redirectTo ? undefined : { from: location }}
         replace
       />
     );
