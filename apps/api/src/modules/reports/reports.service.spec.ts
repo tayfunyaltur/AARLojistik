@@ -258,7 +258,7 @@ describe('ReportsService.getGeneralReport (Basit Fark)', () => {
       {
         expenseDate: new Date(Date.UTC(2026, 2, 12)),
         type: ExpenseType.EXPENSE,
-        category: ExpenseCategory.FUEL,
+        category: ExpenseCategory.YAKIT,
         docType: ExpenseDocType.INVOICED,
         amount: 12000,
         vatAmount: 2000,
@@ -266,7 +266,7 @@ describe('ReportsService.getGeneralReport (Basit Fark)', () => {
       {
         expenseDate: new Date(Date.UTC(2026, 2, 14)),
         type: ExpenseType.EXPENSE,
-        category: ExpenseCategory.OFFICE,
+        category: ExpenseCategory.OFIS_GIDERI,
         docType: ExpenseDocType.UNINVOICED,
         amount: 3000,
         vatAmount: 0,
@@ -274,7 +274,7 @@ describe('ReportsService.getGeneralReport (Basit Fark)', () => {
       {
         expenseDate: new Date(Date.UTC(2026, 2, 19)),
         type: ExpenseType.INCOME,
-        category: ExpenseCategory.OTHER,
+        category: ExpenseCategory.DIGER_GELIR,
         docType: ExpenseDocType.UNINVOICED,
         amount: 2000,
         vatAmount: 0,
