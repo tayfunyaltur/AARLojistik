@@ -2,33 +2,39 @@
   "name": "@aar/shared-domain",
   "version": "0.1.0",
   "private": true,
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./enums": {
-      "types": "./src/enums.ts",
-      "default": "./src/enums.ts"
+      "types": "./dist/enums.d.ts",
+      "require": "./dist/enums.js",
+      "default": "./dist/enums.js"
     },
     "./normalization": {
-      "types": "./src/normalization.ts",
-      "default": "./src/normalization.ts"
+      "types": "./dist/normalization.d.ts",
+      "require": "./dist/normalization.js",
+      "default": "./dist/normalization.js"
     },
     "./calculations": {
-      "types": "./src/calculations.ts",
-      "default": "./src/calculations.ts"
+      "types": "./dist/calculations.d.ts",
+      "require": "./dist/calculations.js",
+      "default": "./dist/calculations.js"
     },
     "./schemas/*": {
-      "types": "./src/schemas/*.schema.ts",
-      "default": "./src/schemas/*.schema.ts"
+      "types": "./dist/schemas/*.schema.d.ts",
+      "require": "./dist/schemas/*.schema.js",
+      "default": "./dist/schemas/*.schema.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test dist/__tests__/*.spec.js"
   },
   "dependencies": {
     "decimal.js": "^10.4.3",
