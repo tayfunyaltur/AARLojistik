@@ -140,7 +140,7 @@ model Route {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   trips    Trip[]
 
   @@index([customerId])
@@ -179,7 +179,7 @@ model DriverSalaryHistory {
   salary        Decimal  @db.Decimal(14, 2)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  driver Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
 
   @@unique([driverId, effectiveFrom])
   @@index([driverId])
@@ -195,7 +195,7 @@ model Vehicle {
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  currentDriver     Driver?                    @relation("VehicleCurrentDriver", fields: [currentDriverId], references: [id], onDelete: Restrict)
+  currentDriver     Driver?                    @relation("VehicleCurrentDriver", fields: [currentDriverId], references: [id], onDelete: SetNull)
   assignmentHistory VehicleAssignmentHistory[]
   trips             Trip[]
   expenses          Expense[]
@@ -212,8 +212,8 @@ model VehicleAssignmentHistory {
   note          String?  @db.Text
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: Cascade)
 
   @@index([vehicleId, effectiveFrom])
   @@index([driverId])
@@ -243,10 +243,10 @@ model Trip {
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
   route     Route?    @relation(fields: [routeId], references: [id], onDelete: SetNull)
-  vehicle   Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  driver    Driver?   @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicle   Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver    Driver?   @relation(fields: [driverId], references: [id], onDelete: Cascade)
   createdBy User?     @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   invoice   Invoice?
   expenses  Expense[]
@@ -276,8 +276,8 @@ model Invoice {
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
   createdBy User?    @relation("InvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([invoiceDate])
@@ -297,7 +297,7 @@ model CustomerPayment {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   createdBy User?    @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([customerId, paymentDate])
@@ -323,8 +323,8 @@ model Expense {
   createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
   createdBy User?    @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([expenseDate])
@@ -350,8 +350,8 @@ model DriverLedger {
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  driver    Driver   @relation(fields: [driverId], references: [id], onDelete: Restrict)
-  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver    Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   createdBy User?    @relation("DriverLedgerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([driverId, entryDate])
