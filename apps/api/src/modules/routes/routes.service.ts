@@ -40,6 +40,42 @@ const ROUTE_INCLUDE = {
   },
 } satisfies Prisma.RouteInclude;
 
+type RouteWithCustomer = Prisma.RouteGetPayload<{
+  include: typeof ROUTE_INCLUDE;
+}>;
+
+export interface FormattedRoute {
+  id: string;
+  customerId: string;
+  fromLocation: string;
+  toLocation: string;
+  ratePerKg: number;
+  origin: string;
+  destination: string;
+  defaultRatePerKg: number;
+  customerName: string | null;
+  isActive: boolean;
+  customer: {
+    id: string;
+    name: string;
+  } | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+function formatRoute(route: RouteWithCustomer): FormattedRoute {
+  const ratePerKg = Number(route.ratePerKg);
+  return {
+    ...route,
+    ratePerKg,
+    origin: route.fromLocation,
+    destination: route.toLocation,
+    defaultRatePerKg: ratePerKg,
+    customerName: route.customer?.name ?? null,
+    isActive: true,
+  };
+}
+
 @Injectable()
 export class RoutesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -74,7 +110,7 @@ export class RoutesService {
       ];
     }
 
-    return this.prisma.route.findMany({
+    const routes = await this.prisma.route.findMany({
       where,
       include: ROUTE_INCLUDE,
       orderBy: [
@@ -83,16 +119,20 @@ export class RoutesService {
         { toLocation: 'asc' },
       ],
     });
+
+    return routes.map(formatRoute);
   }
 
   async findByCustomer(customerId: string) {
     await this.ensureCustomerExists(customerId);
 
-    return this.prisma.route.findMany({
+    const routes = await this.prisma.route.findMany({
       where: { customerId },
       include: ROUTE_INCLUDE,
       orderBy: [{ fromLocation: 'asc' }, { toLocation: 'asc' }],
     });
+
+    return routes.map(formatRoute);
   }
 
   async findOne(id: string) {
@@ -105,7 +145,7 @@ export class RoutesService {
       throw new NotFoundException('Güzergah tarifesi bulunamadı.');
     }
 
-    return route;
+    return formatRoute(route);
   }
 
   async create(dto: CreateRouteInput) {
@@ -132,7 +172,7 @@ export class RoutesService {
       throw new BadRequestException('Geçerli bir kg birim fiyatı giriniz.');
     }
 
-    return this.prisma.route.create({
+    const route = await this.prisma.route.create({
       data: {
         customerId: dto.customerId,
         fromLocation,
@@ -141,6 +181,8 @@ export class RoutesService {
       },
       include: ROUTE_INCLUDE,
     });
+
+    return formatRoute(route);
   }
 
   async update(id: string, dto: UpdateRouteInput) {
@@ -186,11 +228,13 @@ export class RoutesService {
       data.ratePerKg = new Prisma.Decimal(rawRate.toFixed(4));
     }
 
-    return this.prisma.route.update({
+    const route = await this.prisma.route.update({
       where: { id },
       data,
       include: ROUTE_INCLUDE,
     });
+
+    return formatRoute(route);
   }
 
   async remove(id: string) {
@@ -203,7 +247,13 @@ export class RoutesService {
       throw new NotFoundException('Güzergah tarifesi bulunamadı.');
     }
 
-    return this.prisma.route.delete({ where: { id } });
+    return this.prisma.$transaction(async (tx) => {
+      await tx.trip.updateMany({
+        where: { routeId: id },
+        data: { routeId: null },
+      });
+      return tx.route.delete({ where: { id } });
+    });
   }
 
   private async ensureCustomerExists(customerId: string): Promise<void> {
