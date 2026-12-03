@@ -232,12 +232,13 @@ function createEmptyDriverForm(): DriverFormState {
 }
 
 function driverToFormState(driver: DriverRecord): DriverFormState {
+  const parsedSalary = Number(driver.currentSalary ?? driver.monthlySalary ?? 0);
   return {
     fullName: getDriverDisplayName(driver),
     phone: driver.phone ?? '',
     nationalId: driver.nationalId ?? '',
     licenseClass: driver.licenseClass ?? '',
-    monthlySalary: driver.currentSalary ?? driver.monthlySalary ?? 0,
+    monthlySalary: Number.isNaN(parsedSalary) ? 0 : parsedSalary,
     startDate: toDateInputValue(driver.startDate),
     endDate: toDateInputValue(driver.endDate),
     payDay: driver.payDay ? String(driver.payDay) : '1',
@@ -672,7 +673,7 @@ export function FleetPage() {
           modelYear: parsedYear,
           capacityKg: vehicleForm.capacityKg,
           ownershipType: vehicleForm.ownershipType,
-          currentDriverId: vehicleForm.currentDriverId,
+          currentDriverId: vehicleForm.currentDriverId || null,
           notes: vehicleForm.notes.trim() || null,
           description: vehicleForm.notes.trim() || null,
           isActive: vehicleForm.isActive,
@@ -687,7 +688,7 @@ export function FleetPage() {
           modelYear: parsedYear,
           capacityKg: vehicleForm.capacityKg,
           ownershipType: vehicleForm.ownershipType,
-          currentDriverId: vehicleForm.currentDriverId,
+          currentDriverId: vehicleForm.currentDriverId || null,
           notes: vehicleForm.notes.trim() || null,
           description: vehicleForm.notes.trim() || null,
           isActive: vehicleForm.isActive,
@@ -776,7 +777,7 @@ export function FleetPage() {
           endDate: driverForm.endDate || null,
           payDay: parsedPayDay,
           firstAutoPeriod: trimmedPeriod || null,
-          defaultVehicleId: driverForm.defaultVehicleId,
+          defaultVehicleId: driverForm.defaultVehicleId || null,
           notes: driverForm.notes.trim() || null,
           isActive: driverForm.isActive,
         };
@@ -792,7 +793,7 @@ export function FleetPage() {
           endDate: driverForm.endDate || null,
           payDay: parsedPayDay,
           firstAutoPeriod: trimmedPeriod || null,
-          defaultVehicleId: driverForm.defaultVehicleId,
+          defaultVehicleId: driverForm.defaultVehicleId || null,
           notes: driverForm.notes.trim() || null,
           isActive: driverForm.isActive,
         };
@@ -2141,7 +2142,7 @@ export function FleetPage() {
         title="Aracı Sil"
         description={
           deletingVehicle
-            ? `${deletingVehicle.plate} plakalı aracı silmek istediğinize emin misiniz? Sefer veya gider kaydı bulunan araçlar silinemez.`
+            ? `${deletingVehicle.plate} plakalı aracı silmek istediğinize emin misiniz? Bu araca bağlı zimmet geçmişi, seferler ve gider kayıtları da kalıcı olarak silinecektir. Bu işlem geri alınamaz.`
             : ''
         }
         isPending={deleteVehicle.isPending}
@@ -2155,7 +2156,7 @@ export function FleetPage() {
         title="Şoförü Sil"
         description={
           deletingDriver
-            ? `${getDriverDisplayName(deletingDriver)} kaydını silmek istediğinize emin misiniz? Cari hareketi bulunan şoförler silinemez.`
+            ? `${getDriverDisplayName(deletingDriver)} kaydını silmek istediğinize emin misiniz? Bu şoföre bağlı zimmet geçmişi, seferler, cari hareketler ve maaş kayıtları da kalıcı olarak silinecektir. Bu işlem geri alınamaz.`
             : ''
         }
         isPending={deleteDriver.isPending}

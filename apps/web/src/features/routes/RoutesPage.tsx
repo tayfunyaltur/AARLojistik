@@ -76,16 +76,18 @@ function createEmptyRouteForm(defaultCustomerId = ''): RouteFormState {
 }
 
 function routeToFormState(route: RouteRecord): RouteFormState {
+  const rate =
+    route.defaultRatePerKg ?? (route.ratePerKg != null ? Number(route.ratePerKg) : null);
   return {
     customerId: route.customerId ?? '',
-    origin: route.origin,
-    destination: route.destination,
+    origin: route.origin ?? route.fromLocation ?? '',
+    destination: route.destination ?? route.toLocation ?? '',
     distanceKm: route.distanceKm ?? null,
-    defaultRatePerKg: route.defaultRatePerKg ?? null,
+    defaultRatePerKg: rate !== null && !Number.isNaN(rate) ? rate : null,
     defaultFreightAmount: route.defaultFreightAmount ?? null,
     defaultDriverBonus: route.defaultDriverBonus ?? null,
     notes: route.notes ?? '',
-    isActive: route.isActive,
+    isActive: route.isActive ?? true,
   };
 }
 
@@ -219,13 +221,14 @@ export function RoutesPage() {
         key: 'route',
         header: 'Güzergah',
         isPrimary: true,
-        sortValue: (route) => `${route.origin} ${route.destination}`,
+        sortValue: (route) =>
+          `${route.origin ?? route.fromLocation ?? ''} ${route.destination ?? route.toLocation ?? ''}`,
         render: (route) => (
           <div className="flex items-center gap-1.5 font-medium text-slate-900">
-            <span>{route.origin}</span>
+            <span>{route.origin ?? route.fromLocation ?? ''}</span>
             <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-            <span>{route.destination}</span>
-            {!route.isActive && (
+            <span>{route.destination ?? route.toLocation ?? ''}</span>
+            {route.isActive === false && (
               <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
                 Pasif
               </span>
@@ -267,15 +270,24 @@ export function RoutesPage() {
         key: 'defaultRatePerKg',
         header: 'Birim Fiyat (TL/kg)',
         align: 'right',
-        sortValue: (route) => route.defaultRatePerKg ?? 0,
-        render: (route) =>
-          route.defaultRatePerKg !== null && route.defaultRatePerKg !== undefined ? (
+        sortValue: (route) => {
+          const rate =
+            route.defaultRatePerKg ??
+            (route.ratePerKg != null ? Number(route.ratePerKg) : null);
+          return rate !== null && !Number.isNaN(rate) ? rate : 0;
+        },
+        render: (route) => {
+          const rate =
+            route.defaultRatePerKg ??
+            (route.ratePerKg != null ? Number(route.ratePerKg) : null);
+          return rate !== null && !Number.isNaN(rate) ? (
             <span className="font-semibold tabular-nums text-slate-900">
-              {RATE_FORMATTER.format(route.defaultRatePerKg)} TL/kg
+              {RATE_FORMATTER.format(rate)} TL/kg
             </span>
           ) : (
             <span className="text-slate-400">—</span>
-          ),
+          );
+        },
       },
       {
         key: 'defaultFreightAmount',
@@ -695,7 +707,8 @@ export function RoutesPage() {
             </h2>
             <p className="mt-2 text-sm text-slate-600">
               <strong className="font-semibold text-slate-900">
-                {deletingRoute.origin} — {deletingRoute.destination}
+                {deletingRoute.origin ?? deletingRoute.fromLocation ?? ''} —{' '}
+                {deletingRoute.destination ?? deletingRoute.toLocation ?? ''}
               </strong>{' '}
               tarifesini silmek istediğinize emin misiniz?
             </p>
