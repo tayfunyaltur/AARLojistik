@@ -18,16 +18,18 @@ import { apiClient, normalizeApiError, type ApiError } from '../lib/api-client';
 export interface CustomerRecord {
   id: string;
   name: string;
+  taxInfo?: string | null;
   taxOffice?: string | null;
   taxNumber?: string | null;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
-  paymentTermDays: number;
-  defaultVatRate: VatRate;
-  defaultWithholdMode: WithholdMode;
+  paymentTermDays?: number;
+  defaultVatRate?: VatRate;
+  defaultWithholdMode?: WithholdMode;
+  note?: string | null;
   notes?: string | null;
-  isActive: boolean;
+  isActive?: boolean;
   balance?: number;
   totalInvoiced?: number;
   totalPaid?: number;
@@ -152,6 +154,10 @@ async function invalidateCustomerDependents(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: customerKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ['routes'] }),
+    queryClient.invalidateQueries({ queryKey: ['trips'] }),
+    queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+    queryClient.invalidateQueries({ queryKey: ['expenses'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
     queryClient.invalidateQueries({ queryKey: ['reports'] }),
   ]);
