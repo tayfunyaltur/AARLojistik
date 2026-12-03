@@ -18,6 +18,17 @@ interface CustomersTxMock {
   customer: { delete: ReturnType<typeof mock.fn> };
 }
 
+interface CustomersPrismaMock {
+  $transaction: ReturnType<
+    typeof mock.fn<<T>(cb: (tx: CustomersTxMock) => Promise<T>) => Promise<T>>
+  >;
+  customer: {
+    findUnique: ReturnType<typeof mock.fn>;
+    findFirst: ReturnType<typeof mock.fn>;
+    update: ReturnType<typeof mock.fn>;
+  };
+}
+
 function makeCustomer(overrides: Partial<Customer> = {}): Customer {
   const now = new Date('2026-04-01T08:00:00.000Z');
   return {
@@ -44,7 +55,7 @@ function createCustomersHarness() {
     customer: { delete: mock.fn() },
   };
 
-  const prismaMock = {
+  const prismaMock: CustomersPrismaMock = {
     $transaction: mock.fn(async <T>(cb: (tx: CustomersTxMock) => Promise<T>) =>
       cb(txMock),
     ),
