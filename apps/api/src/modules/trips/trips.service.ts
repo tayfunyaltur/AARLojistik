@@ -100,13 +100,17 @@ export interface TripResponse {
   tripDate: Date;
   fromLocation: string;
   toLocation: string;
+  origin: string;
+  destination: string;
   customerId: string;
+  customerName: string;
   routeId: string | null;
   vehicleId: string | null;
   plateSnapshot: string | null;
   driverId: string | null;
   driverNameSnapshot: string | null;
   loadDesc: string | null;
+  cargoDescription: string | null;
   weightKg: number | null;
   ratePerKg: number | null;
   freightAmount: number;
@@ -125,6 +129,7 @@ export interface TripResponse {
   } | null;
   vehicle: { id: string; plate: string } | null;
   driver: { id: string; name: string } | null;
+  invoiceId: string | null;
   invoice: {
     id: string;
     invoiceNo: string;
@@ -239,13 +244,17 @@ function enrichTrip(trip: TripWithRelations): TripResponse {
     tripDate: trip.tripDate,
     fromLocation: trip.fromLocation,
     toLocation: trip.toLocation,
+    origin: trip.fromLocation,
+    destination: trip.toLocation,
     customerId: trip.customerId,
+    customerName: trip.customer.name,
     routeId: trip.routeId,
     vehicleId: trip.vehicleId,
     plateSnapshot: trip.plateSnapshot,
     driverId: trip.driverId,
     driverNameSnapshot: trip.driverNameSnapshot,
     loadDesc: trip.loadDesc,
+    cargoDescription: trip.loadDesc,
     weightKg: trip.weightKg !== null ? Number(trip.weightKg) : null,
     ratePerKg: trip.ratePerKg !== null ? Number(trip.ratePerKg) : null,
     freightAmount: Number(trip.freightAmount),
@@ -266,6 +275,7 @@ function enrichTrip(trip: TripWithRelations): TripResponse {
       : null,
     vehicle: trip.vehicle,
     driver: trip.driver,
+    invoiceId: trip.invoice?.id ?? null,
     invoice: trip.invoice,
     baseAmount: calc.baseAmount,
     vatAmount: calc.vatAmount,
@@ -730,23 +740,22 @@ export class TripsService {
   }
 
   async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const existing = await this.prisma.trip.findUnique({
-      where: { id },
-      include: {
-        invoice: { select: { id: true } },
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.trip.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Sefer bulunamadı.');
+      }
+
+      await tx.invoice.deleteMany({ where: { tripId: id } });
+      await tx.expense.deleteMany({ where: { tripId: id } });
+      await tx.trip.delete({ where: { id } });
+
+      return { deleted: true, id };
     });
-
-    if (!existing) {
-      throw new NotFoundException('Sefer bulunamadı.');
-    }
-
-    if (existing.invoice !== null) {
-      throw new BadRequestException('Faturalanmış sefer silinemez.');
-    }
-
-    await this.prisma.trip.delete({ where: { id } });
-    return { deleted: true, id };
   }
 
   private async allocateTripNo(
