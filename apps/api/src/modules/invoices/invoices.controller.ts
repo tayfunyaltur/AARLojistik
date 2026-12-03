@@ -43,7 +43,13 @@ const withholdModeSchema = z.enum([
   'NONE',
 ]);
 
-const vatRateSchema = z
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const vatRateSchema = z.coerce
   .number()
   .refine((val): val is (typeof VAT_RATES)[number] =>
     (VAT_RATES as readonly number[]).includes(val),
@@ -71,17 +77,17 @@ const invoiceListQuerySchema = z.object({
 const createInvoiceBodySchema = z.object({
   invoiceNo: z.string().trim().min(1, 'Fatura numarası zorunludur').max(80),
   invoiceDate: dateStringSchema,
-  dueDate: dateStringSchema.nullable().optional(),
+  dueDate: z.preprocess(emptyToNull, dateStringSchema.nullable().optional()),
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
-  tripId: z.string().trim().nullable().optional(),
-  tripQuery: z.string().trim().nullable().optional(),
+  tripId: z.preprocess(emptyToNull, z.string().trim().nullable().optional()),
+  tripQuery: z.preprocess(emptyToNull, z.string().trim().nullable().optional()),
   tripIds: z.array(z.string().trim()).optional(),
-  baseAmount: z.number().nonnegative('Matrah tutarı negatif olamaz'),
-  vatRate: vatRateSchema.optional(),
+  baseAmount: z.coerce.number().nonnegative('Matrah tutarı negatif olamaz'),
+  vatRate: z.preprocess(emptyToUndefined, vatRateSchema.optional()),
   withholdMode: withholdModeSchema.optional(),
   paymentStatus: paymentStatusSchema.optional(),
   paymentStatusLabel: paymentStatusSchema.optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
+  notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const updateInvoiceBodySchema = createInvoiceBodySchema.partial();

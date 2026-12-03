@@ -42,24 +42,36 @@ const vehicleListQuerySchema = vehicleQuerySchema.extend({
   unassignedOnly: z.coerce.boolean().optional(),
 });
 
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const createVehicleBodySchema = z.object({
   plate: z.string().trim().min(5, 'Plaka en az 5 karakter olmalıdır').max(20),
-  currentDriverId: z.string().min(1).nullable().optional(),
-  description: z.string().trim().max(1000).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  effectiveFrom: z.union([z.string().trim().min(1), z.date()]).optional(),
-  note: z.string().trim().max(1000).nullable().optional(),
+  currentDriverId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  description: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  effectiveFrom: z.preprocess(
+    emptyToUndefined,
+    z.union([z.string().trim().min(1), z.date()]).optional(),
+  ),
+  note: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const updateVehicleBodySchema = z.object({
   plate: z.string().optional(),
   plateKey: z.string().optional(),
   plate_key: z.string().optional(),
-  currentDriverId: z.string().min(1).nullable().optional(),
-  description: z.string().trim().max(1000).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  effectiveFrom: z.union([z.string().trim().min(1), z.date()]).optional(),
-  note: z.string().trim().max(1000).nullable().optional(),
+  currentDriverId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  description: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  effectiveFrom: z.preprocess(
+    emptyToUndefined,
+    z.union([z.string().trim().min(1), z.date()]).optional(),
+  ),
+  note: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const driverListQuerySchema = driverQuerySchema.extend({
@@ -69,22 +81,34 @@ const driverListQuerySchema = driverQuerySchema.extend({
 const createDriverBodySchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   fullName: z.string().trim().min(1).max(120).optional(),
-  phone: z.string().trim().max(30).nullable().optional(),
-  licenseClass: z.string().trim().max(20).nullable().optional(),
-  startDate: z.union([z.string().trim().min(1), z.date()]).optional(),
-  endDate: z.union([z.string().trim().min(1), z.date()]).nullable().optional(),
-  currentSalary: z.number().min(0).optional(),
-  monthlySalary: z.number().min(0).optional(),
-  payDay: z.number().int().min(1).max(31).optional(),
-  firstAutoPeriod: z.string().trim().nullable().optional(),
-  effectiveFrom: z.union([z.string().trim().min(1), z.date()]).optional(),
+  defaultVehicleId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  phone: z.preprocess(emptyToNull, z.string().trim().max(30).nullable().optional()),
+  licenseClass: z.preprocess(emptyToNull, z.string().trim().max(20).nullable().optional()),
+  startDate: z.preprocess(
+    emptyToUndefined,
+    z.union([z.string().trim().min(1), z.date()]).optional(),
+  ),
+  endDate: z.preprocess(
+    emptyToNull,
+    z.union([z.string().trim().min(1), z.date()]).nullable().optional(),
+  ),
+  currentSalary: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
+  monthlySalary: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
+  payDay: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(31).optional()),
+  firstAutoPeriod: z.preprocess(emptyToNull, z.string().trim().nullable().optional()),
+  effectiveFrom: z.preprocess(
+    emptyToUndefined,
+    z.union([z.string().trim().min(1), z.date()]).optional(),
+  ),
+  notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  note: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const updateDriverBodySchema = createDriverBodySchema.partial();
 
 const addSalaryHistoryBodySchema = z.object({
   effectiveFrom: z.union([z.string().trim().min(1), z.date()]),
-  salary: z.number().min(0, 'Maaş tutarı negatif olamaz'),
+  salary: z.coerce.number().min(0, 'Maaş tutarı negatif olamaz'),
 });
 
 @ApiTags('Fleet')

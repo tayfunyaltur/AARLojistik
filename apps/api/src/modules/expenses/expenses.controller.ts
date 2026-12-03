@@ -72,21 +72,30 @@ const expenseListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const createExpenseBodySchema = z.object({
   expenseDate: dateStringSchema,
   type: expenseTypeSchema,
   category: expenseCategorySchema,
   docType: expenseDocTypeSchema.default(PrismaExpenseDocType.UNSPECIFIED),
-  vehicleId: z.string().min(1).nullable().optional(),
-  tripId: z.string().min(1).nullable().optional(),
-  plateRef: z.string().trim().max(40).nullable().optional(),
-  amount: z.number().positive('Gider tutarı sıfırdan büyük olmalıdır'),
-  vatAmount: z.number().min(0, 'KDV tutarı negatif olamaz').default(0),
-  firmName: z.string().trim().max(160).nullable().optional(),
-  vendorName: z.string().trim().max(160).nullable().optional(),
-  invoiceNo: z.string().trim().max(80).nullable().optional(),
-  documentNo: z.string().trim().max(80).nullable().optional(),
-  description: z.string().trim().max(1000).nullable().optional(),
+  vehicleId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  tripId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  plateRef: z.preprocess(emptyToNull, z.string().trim().max(40).nullable().optional()),
+  amount: z.coerce.number().positive('Gider tutarı sıfırdan büyük olmalıdır'),
+  vatAmount: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().min(0, 'KDV tutarı negatif olamaz').default(0),
+  ),
+  firmName: z.preprocess(emptyToNull, z.string().trim().max(160).nullable().optional()),
+  vendorName: z.preprocess(emptyToNull, z.string().trim().max(160).nullable().optional()),
+  invoiceNo: z.preprocess(emptyToNull, z.string().trim().max(80).nullable().optional()),
+  documentNo: z.preprocess(emptyToNull, z.string().trim().max(80).nullable().optional()),
+  description: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const updateExpenseBodySchema = createExpenseBodySchema.partial();
