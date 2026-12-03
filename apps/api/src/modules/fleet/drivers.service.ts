@@ -45,7 +45,7 @@ export interface AddSalaryHistoryDto {
   salary: number;
 }
 
-export type DriverWithRelations = Prisma.DriverGetPayload<{
+type RawDriverWithRelations = Prisma.DriverGetPayload<{
   include: {
     currentVehicle: {
       select: {
@@ -57,7 +57,16 @@ export type DriverWithRelations = Prisma.DriverGetPayload<{
   };
 }>;
 
-export type DriverDetail = Prisma.DriverGetPayload<{
+export type DriverWithRelations = Omit<
+  RawDriverWithRelations,
+  'currentSalary'
+> & {
+  currentSalary: number | Prisma.Decimal;
+  fullName?: string;
+  monthlySalary?: number;
+};
+
+type RawDriverDetail = Prisma.DriverGetPayload<{
   include: {
     currentVehicle: {
       select: {
@@ -69,6 +78,30 @@ export type DriverDetail = Prisma.DriverGetPayload<{
     salaryHistory: true;
   };
 }>;
+
+export type DriverDetail = Omit<RawDriverDetail, 'currentSalary'> & {
+  currentSalary: number | Prisma.Decimal;
+  fullName?: string;
+  monthlySalary?: number;
+};
+
+function serializeDriver<
+  T extends { name: string; currentSalary: Prisma.Decimal | number },
+>(
+  driver: T,
+): Omit<T, 'currentSalary'> & {
+  currentSalary: number;
+  fullName: string;
+  monthlySalary: number;
+} {
+  const salary = Number(driver.currentSalary);
+  return {
+    ...driver,
+    currentSalary: salary,
+    fullName: driver.name,
+    monthlySalary: salary,
+  };
+}
 
 function toUtcDateOnly(value: Date | string, fieldLabel: string): Date {
   const parsed = value instanceof Date ? value : new Date(value);
@@ -151,7 +184,7 @@ export class DriversService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 200;
 
-    return this.prisma.driver.findMany({
+    const drivers = await this.prisma.driver.findMany({
       where,
       include: {
         currentVehicle: {
@@ -166,6 +199,8 @@ export class DriversService {
       skip: (page - 1) * limit,
       take: limit,
     });
+
+    return drivers.map(serializeDriver);
   }
 
   async findOne(id: string): Promise<DriverDetail> {
@@ -189,7 +224,7 @@ export class DriversService {
       throw new NotFoundException('Sürücü bulunamadı.');
     }
 
-    return driver;
+    return serializeDriver(driver);
   }
 
   async create(dto: CreateDriverInput): Promise<DriverDetail> {
@@ -254,7 +289,7 @@ export class DriversService {
         });
       }
 
-      return tx.driver.findUniqueOrThrow({
+      const driver = await tx.driver.findUniqueOrThrow({
         where: { id: created.id },
         include: {
           currentVehicle: {
@@ -269,6 +304,8 @@ export class DriversService {
           },
         },
       });
+
+      return serializeDriver(driver);
     });
   }
 
@@ -381,7 +418,7 @@ export class DriversService {
         });
       }
 
-      return tx.driver.findUniqueOrThrow({
+      const driver = await tx.driver.findUniqueOrThrow({
         where: { id },
         include: {
           currentVehicle: {
@@ -396,6 +433,8 @@ export class DriversService {
           },
         },
       });
+
+      return serializeDriver(driver);
     });
   }
 
@@ -408,8 +447,33 @@ export class DriversService {
       throw new NotFoundException('Sürücü bulunamadı.');
     }
 
-    return this.prisma.driver.delete({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.vehicle.updateMany({
+        where: { currentDriverId: id },
+        data: { currentDriverId: null },
+      });
+      await tx.expense.deleteMany({
+        where: { trip: { is: { driverId: id } } },
+      });
+      await tx.invoice.deleteMany({
+        where: { trip: { is: { driverId: id } } },
+      });
+      await tx.trip.deleteMany({
+        where: { driverId: id },
+      });
+      await tx.driverLedger.deleteMany({
+        where: { driverId: id },
+      });
+      await tx.vehicleAssignmentHistory.deleteMany({
+        where: { driverId: id },
+      });
+      await tx.driverSalaryHistory.deleteMany({
+        where: { driverId: id },
+      });
+
+      return tx.driver.delete({
+        where: { id },
+      });
     });
   }
 

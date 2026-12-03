@@ -294,21 +294,25 @@ export class VehiclesService {
   }
 
   async update(id: string, dto: UpdateVehicleInput): Promise<VehicleDetail> {
-    if (
-      dto.plate !== undefined ||
-      dto.plateKey !== undefined ||
-      dto.plate_key !== undefined
-    ) {
-      throw new BadRequestException(
-        'Araç plakası oluşturulduktan sonra değiştirilemez.',
-      );
-    }
-
     const existing = await this.prisma.vehicle.findUnique({
       where: { id },
     });
     if (!existing) {
       throw new NotFoundException('Araç bulunamadı.');
+    }
+
+    const plateChanged =
+      (dto.plate !== undefined &&
+        plateKey(dto.plate.trim()) !== existing.plateKey) ||
+      (dto.plateKey !== undefined &&
+        plateKey(dto.plateKey.trim()) !== existing.plateKey) ||
+      (dto.plate_key !== undefined &&
+        plateKey(dto.plate_key.trim()) !== existing.plateKey);
+
+    if (plateChanged) {
+      throw new BadRequestException(
+        'Araç plakası oluşturulduktan sonra değiştirilemez.',
+      );
     }
 
     const effectiveFrom =
@@ -434,8 +438,28 @@ export class VehiclesService {
       throw new NotFoundException('Araç bulunamadı.');
     }
 
-    return this.prisma.vehicle.delete({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.expense.deleteMany({
+        where: {
+          OR: [{ vehicleId: id }, { trip: { is: { vehicleId: id } } }],
+        },
+      });
+      await tx.invoice.deleteMany({
+        where: { trip: { is: { vehicleId: id } } },
+      });
+      await tx.trip.deleteMany({
+        where: { vehicleId: id },
+      });
+      await tx.driverLedger.deleteMany({
+        where: { vehicleId: id },
+      });
+      await tx.vehicleAssignmentHistory.deleteMany({
+        where: { vehicleId: id },
+      });
+
+      return tx.vehicle.delete({
+        where: { id },
+      });
     });
   }
 
