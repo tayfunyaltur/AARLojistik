@@ -101,18 +101,30 @@ function createEmptyCustomerForm(): CustomerFormState {
 }
 
 function customerToFormState(customer: CustomerRecord): CustomerFormState {
+  let taxOffice = customer.taxOffice ?? '';
+  let taxNumber = customer.taxNumber ?? '';
+  if (!taxOffice && !taxNumber && customer.taxInfo) {
+    const parts = customer.taxInfo.split(' / ');
+    if (parts.length >= 2) {
+      taxOffice = parts[0].trim();
+      taxNumber = parts.slice(1).join(' / ').trim();
+    } else {
+      taxOffice = customer.taxInfo.trim();
+    }
+  }
+
   return {
     name: customer.name,
     phone: customer.phone ?? '',
-    taxOffice: customer.taxOffice ?? '',
-    taxNumber: customer.taxNumber ?? '',
+    taxOffice,
+    taxNumber,
     email: customer.email ?? '',
     address: customer.address ?? '',
-    paymentTermDays: customer.paymentTermDays,
-    defaultVatRate: customer.defaultVatRate,
-    defaultWithholdMode: customer.defaultWithholdMode,
-    notes: customer.notes ?? '',
-    isActive: customer.isActive,
+    paymentTermDays: customer.paymentTermDays ?? 30,
+    defaultVatRate: customer.defaultVatRate ?? 20,
+    defaultWithholdMode: customer.defaultWithholdMode ?? WithholdMode.AUTO,
+    notes: customer.notes ?? customer.note ?? '',
+    isActive: customer.isActive ?? true,
   };
 }
 
@@ -1009,7 +1021,9 @@ export function CustomersPage() {
               <strong className="font-semibold text-slate-900">
                 {deletingCustomer.name}
               </strong>{' '}
-              kaydını silmek istediğinize emin misiniz? Bu işlem geri alınamaz.
+              kaydını silmek istediğinize emin misiniz? Bu müşteriye bağlı tüm güzergahlar,
+              seferler, faturalar ve tahsilat kayıtları da kalıcı olarak silinecektir. Bu
+              işlem geri alınamaz.
             </p>
 
             {deleteError && (
