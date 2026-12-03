@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
-import { NotFoundException } from '@nestjs/common';
-import { PATH_METADATA } from '@nestjs/common/constants';
+import { BadRequestException, NotFoundException, type PipeTransform } from '@nestjs/common';
+import { PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { Prisma } from '@aar/database';
 import type { Driver, DriverSalaryHistory, Vehicle } from '@aar/database';
 import { FleetController } from './fleet.controller';
@@ -150,6 +150,23 @@ function makeDriverDetail(overrides: Partial<DriverDetail> = {}): DriverDetail {
   };
 }
 
+function getBodyPipe(
+  methodName: 'updateDriver' | 'updateVehicle',
+): PipeTransform {
+  const argsMetadata = Reflect.getMetadata(
+    ROUTE_ARGS_METADATA,
+    FleetController,
+    methodName,
+  ) as Record<string, { pipes?: PipeTransform[] }> | undefined;
+
+  const entry = Object.values(argsMetadata ?? {}).find(
+    (meta) => Array.isArray(meta.pipes) && meta.pipes.length > 0,
+  );
+  const pipe = entry?.pipes?.[0];
+  assert.ok(pipe, `Expected a validation pipe on FleetController.${methodName}`);
+  return pipe;
+}
+
 describe('FleetController', () => {
   it('registers both root and fleet controller paths in PATH_METADATA', () => {
     const controllerPaths = Reflect.getMetadata(PATH_METADATA, FleetController);
@@ -250,7 +267,39 @@ describe('FleetController', () => {
       ]);
     });
 
-    it('delegates removeVehicle to vehiclesService.remove', async () => {
+    it('accepts null and empty string currentDriverId on PATCH /vehicles/:id', async () => {
+      const { controller, vehiclesService } = createHarness();
+      const pipe = getBodyPipe('updateVehicle');
+
+      const parsedNull = pipe.transform(
+        { currentDriverId: null, description: 'Boşa alındı' },
+        { type: 'body' },
+      ) as UpdateVehicleInput;
+      assert.equal(parsedNull.currentDriverId, null);
+
+      const parsedEmpty = pipe.transform(
+        { currentDriverId: '   ', description: 'Sürücü kaldırıldı' },
+        { type: 'body' },
+      ) as UpdateVehicleInput;
+      assert.equal(parsedEmpty.currentDriverId, null);
+
+      const expected = makeVehicleDetail({
+        currentDriverId: null,
+        currentDriver: null,
+        description: 'Sürücü kaldırıldı',
+      });
+      vehiclesService.update.mock.mockImplementationOnce(async () => expected);
+
+      const result = await controller.updateVehicle('veh-34-aar-102', parsedEmpty);
+
+      assert.deepEqual(result, expected);
+      assert.deepEqual(vehiclesService.update.mock.calls[0]?.arguments, [
+        'veh-34-aar-102',
+        parsedEmpty,
+      ]);
+    });
+
+    it('delegates removeVehicle to vehiclesService.remove and propagates NotFoundException', async () => {
       const { controller, vehiclesService } = createHarness();
       const expected = makeVehicle();
       vehiclesService.remove.mock.mockImplementationOnce(async () => expected);
@@ -262,6 +311,14 @@ describe('FleetController', () => {
       assert.deepEqual(vehiclesService.remove.mock.calls[0]?.arguments, [
         'veh-34-aar-102',
       ]);
+
+      vehiclesService.remove.mock.mockImplementationOnce(async () => {
+        throw new NotFoundException('Araç bulunamadı.');
+      });
+      await assert.rejects(
+        () => controller.removeVehicle('missing-vehicle'),
+        NotFoundException,
+      );
     });
 
     it('delegates getVehicleHistory to vehiclesService.getAssignmentHistory', async () => {
@@ -386,7 +443,44 @@ describe('FleetController', () => {
       ]);
     });
 
-    it('delegates removeDriver to driversService.remove', async () => {
+    it('coerces stringified numeric salary on PATCH /drivers/:id and rejects negative values', async () => {
+      const { controller, driversService } = createHarness();
+      const pipe = getBodyPipe('updateDriver');
+
+      const parsed = pipe.transform(
+        {
+          currentSalary: '25000.00',
+          monthlySalary: '25000.50',
+          payDay: '15',
+        },
+        { type: 'body' },
+      ) as UpdateDriverInput;
+
+      assert.equal(parsed.currentSalary, 25000);
+      assert.equal(parsed.monthlySalary, 25000.5);
+      assert.equal(parsed.payDay, 15);
+
+      const expected = makeDriverDetail({
+        currentSalary: new Prisma.Decimal(25000),
+        payDay: 15,
+      });
+      driversService.update.mock.mockImplementationOnce(async () => expected);
+
+      const result = await controller.updateDriver('drv-ahmet', parsed);
+
+      assert.deepEqual(result, expected);
+      assert.deepEqual(driversService.update.mock.calls[0]?.arguments, [
+        'drv-ahmet',
+        parsed,
+      ]);
+
+      assert.throws(
+        () => pipe.transform({ currentSalary: '-500' }, { type: 'body' }),
+        BadRequestException,
+      );
+    });
+
+    it('delegates removeDriver to driversService.remove and propagates NotFoundException', async () => {
       const { controller, driversService } = createHarness();
       const expected = makeDriver();
       driversService.remove.mock.mockImplementationOnce(async () => expected);
@@ -398,6 +492,14 @@ describe('FleetController', () => {
       assert.deepEqual(driversService.remove.mock.calls[0]?.arguments, [
         'drv-ahmet',
       ]);
+
+      driversService.remove.mock.mockImplementationOnce(async () => {
+        throw new NotFoundException('Sürücü bulunamadı.');
+      });
+      await assert.rejects(
+        () => controller.removeDriver('missing-driver'),
+        NotFoundException,
+      );
     });
 
     it('delegates getDriverSalaryHistory to driversService.getSalaryHistory', async () => {
