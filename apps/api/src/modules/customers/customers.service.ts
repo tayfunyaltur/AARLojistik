@@ -308,36 +308,27 @@ export class CustomersService {
   async remove(id: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { id },
-      select: {
-        id: true,
-        _count: {
-          select: {
-            routes: true,
-            trips: true,
-            invoices: true,
-            payments: true,
-          },
-        },
-      },
+      select: { id: true },
     });
 
     if (!customer) {
       throw new NotFoundException('Müşteri bulunamadı.');
     }
 
-    const linkedTotal =
-      customer._count.routes +
-      customer._count.trips +
-      customer._count.invoices +
-      customer._count.payments;
-
-    if (linkedTotal > 0) {
-      throw new ConflictException(
-        'Bu müşteriye bağlı güzergah, sefer, fatura veya tahsilat kaydı bulunduğu için silinemez.',
-      );
-    }
-
-    return this.prisma.customer.delete({ where: { id } });
+    return this.prisma.$transaction(async (tx) => {
+      await tx.expense.deleteMany({
+        where: { trip: { is: { customerId: id } } },
+      });
+      await tx.invoice.deleteMany({
+        where: {
+          OR: [{ customerId: id }, { trip: { is: { customerId: id } } }],
+        },
+      });
+      await tx.trip.deleteMany({ where: { customerId: id } });
+      await tx.route.deleteMany({ where: { customerId: id } });
+      await tx.customerPayment.deleteMany({ where: { customerId: id } });
+      return tx.customer.delete({ where: { id } });
+    });
   }
 
   async recordPayment(
