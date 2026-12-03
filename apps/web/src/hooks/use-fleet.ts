@@ -263,7 +263,15 @@ export function useDeleteVehicle(
     },
     ...options,
     onSuccess: async (data, id, onMutateResult, context) => {
-      await queryClient.invalidateQueries({ queryKey: fleetKeys.vehicles() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: fleetKeys.vehicles() }),
+        queryClient.invalidateQueries({ queryKey: ['trips'] }),
+        queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+        queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+        queryClient.invalidateQueries({ queryKey: ['driver-ledger'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports'] }),
+      ]);
       await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });
@@ -395,7 +403,15 @@ export function useDeleteDriver(
     },
     ...options,
     onSuccess: async (data, id, onMutateResult, context) => {
-      await queryClient.invalidateQueries({ queryKey: fleetKeys.drivers() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: fleetKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['trips'] }),
+        queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+        queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+        queryClient.invalidateQueries({ queryKey: ['driver-ledger'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports'] }),
+      ]);
       await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });
