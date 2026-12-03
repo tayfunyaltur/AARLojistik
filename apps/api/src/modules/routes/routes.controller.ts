@@ -33,18 +33,26 @@ const routeListQuerySchema = routeQuerySchema.extend({
   toLocation: z.string().trim().optional(),
 });
 
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const createRouteBodySchema = createRouteSchema.partial().extend({
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
   fromLocation: z.string().trim().min(1).max(120).optional(),
   toLocation: z.string().trim().min(1).max(120).optional(),
-  ratePerKg: z.number().min(0).optional(),
+  ratePerKg: z.preprocess(emptyToNull, z.coerce.number().min(0).nullable().optional()),
+  defaultRatePerKg: z.preprocess(emptyToNull, z.coerce.number().min(0).nullable().optional()),
 });
 
 const updateRouteBodySchema = updateRouteSchema.extend({
-  customerId: z.string().min(1).optional(),
+  customerId: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   fromLocation: z.string().trim().min(1).max(120).optional(),
   toLocation: z.string().trim().min(1).max(120).optional(),
-  ratePerKg: z.number().min(0).optional(),
+  ratePerKg: z.preprocess(emptyToNull, z.coerce.number().min(0).nullable().optional()),
+  defaultRatePerKg: z.preprocess(emptyToNull, z.coerce.number().min(0).nullable().optional()),
 });
 
 @ApiTags('routes')

@@ -40,14 +40,35 @@ const optionalDateStringSchema = z
   })
   .optional();
 
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const optionalNullableString = (max: number) =>
+  z.preprocess(emptyToNull, z.string().trim().max(max).nullable().optional());
+
+const optionalNullableEmail = z.preprocess(
+  emptyToNull,
+  z.string().trim().email('Geçerli bir e-posta giriniz').nullable().optional(),
+);
+
 const createCustomerBodySchema = createCustomerSchema.extend({
-  taxInfo: z.string().trim().max(200).nullable().optional(),
-  note: z.string().trim().max(1000).nullable().optional(),
+  email: optionalNullableEmail,
+  phone: optionalNullableString(30),
+  taxOffice: optionalNullableString(120),
+  taxNumber: optionalNullableString(30),
+  taxInfo: optionalNullableString(200),
+  note: optionalNullableString(1000),
+  notes: optionalNullableString(1000),
 });
 
 const updateCustomerBodySchema = updateCustomerSchema.extend({
-  taxInfo: z.string().trim().max(200).nullable().optional(),
-  note: z.string().trim().max(1000).nullable().optional(),
+  email: optionalNullableEmail,
+  phone: optionalNullableString(30),
+  taxOffice: optionalNullableString(120),
+  taxNumber: optionalNullableString(30),
+  taxInfo: optionalNullableString(200),
+  note: optionalNullableString(1000),
+  notes: optionalNullableString(1000),
 });
 
 const statementQuerySchema = z.object({
