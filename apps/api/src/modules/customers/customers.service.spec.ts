@@ -126,7 +126,7 @@ describe('CustomersService.remove', () => {
         where: {
           OR: [
             { customerId: 'cust-marmara' },
-            { trip: { is: { customerId: 'cust-marmara' } } },
+            { trips: { some: { customerId: 'cust-marmara' } } },
           ],
         },
       },
