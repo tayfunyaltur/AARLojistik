@@ -106,10 +106,16 @@ describe('registerFrontendStatic', () => {
   });
 
   after(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => (err ? reject(err) : resolve()));
-    });
-    fs.rmSync(distDir, { recursive: true, force: true });
+    if (server) {
+      const closePromise = new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+      server.closeAllConnections?.();
+      await closePromise;
+    }
+    if (distDir) {
+      fs.rmSync(distDir, { recursive: true, force: true });
+    }
   });
 
   it('logs a warning and returns false when no valid webDistDir exists', () => {
@@ -123,6 +129,8 @@ describe('registerFrontendStatic', () => {
     try {
       const registered = registerFrontendStatic(createAppStub(expressApp), {
         webDistDir: missingDir,
+        cwd: missingDir,
+        baseDir: missingDir,
         logger,
       });
 
