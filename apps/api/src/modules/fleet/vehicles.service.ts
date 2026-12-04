@@ -444,9 +444,6 @@ export class VehiclesService {
           OR: [{ vehicleId: id }, { trip: { is: { vehicleId: id } } }],
         },
       });
-      await tx.invoice.deleteMany({
-        where: { trip: { is: { vehicleId: id } } },
-      });
       await tx.trip.deleteMany({
         where: { vehicleId: id },
       });
