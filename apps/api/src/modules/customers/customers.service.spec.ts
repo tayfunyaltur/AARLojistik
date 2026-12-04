@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it, mock } from 'node:test';
+import { describe, it, mock, type Mock } from 'node:test';
 import {
   BadRequestException,
   ConflictException,
@@ -18,10 +18,12 @@ interface CustomersTxMock {
   customer: { delete: ReturnType<typeof mock.fn> };
 }
 
+type CustomersTransactionFn = <T>(
+  cb: (tx: CustomersTxMock) => Promise<T>,
+) => Promise<T>;
+
 interface CustomersPrismaMock {
-  $transaction: ReturnType<
-    typeof mock.fn<<T>(cb: (tx: CustomersTxMock) => Promise<T>) => Promise<T>>
-  >;
+  $transaction: Mock<CustomersTransactionFn>;
   customer: {
     findUnique: ReturnType<typeof mock.fn>;
     findFirst: ReturnType<typeof mock.fn>;
