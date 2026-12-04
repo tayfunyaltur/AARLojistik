@@ -33,7 +33,7 @@ export const createInvoiceSchema = z.object({
   invoiceDate: dateStringSchema,
   dueDate: dateStringSchema.nullable().optional(),
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
-  tripIds: z.array(z.string().min(1)).default([]),
+  tripIds: z.array(z.string().trim().min(1)).default([]),
   baseAmount: z.number().min(0, 'Matrah negatif olamaz'),
   vatRate: vatRateSchema.default(20),
   withholdMode: z.enum(WITHHOLD_MODES).default(WithholdMode.AUTO),
@@ -48,6 +48,7 @@ export type UpdateInvoiceDto = z.infer<typeof updateInvoiceSchema>;
 export const invoiceQuerySchema = z.object({
   search: z.string().trim().optional(),
   customerId: z.string().min(1).optional(),
+  tripId: z.string().min(1).optional(),
   paymentStatus: z.enum(INVOICE_PAYMENT_STATUSES).optional(),
   dateFrom: dateStringSchema.optional(),
   dateTo: dateStringSchema.optional(),
