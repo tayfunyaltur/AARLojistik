@@ -321,7 +321,7 @@ export class CustomersService {
       });
       await tx.invoice.deleteMany({
         where: {
-          OR: [{ customerId: id }, { trip: { is: { customerId: id } } }],
+          OR: [{ customerId: id }, { trips: { some: { customerId: id } } }],
         },
       });
       await tx.trip.deleteMany({ where: { customerId: id } });
@@ -528,10 +528,16 @@ export class CustomersService {
           vatRate: true,
           withholdMode: true,
           createdAt: true,
-          trip: {
+          trips: {
             select: {
+              id: true,
               tripNo: true,
+              tripDate: true,
+              fromLocation: true,
+              toLocation: true,
+              status: true,
             },
+            orderBy: [{ tripDate: 'asc' }, { tripNo: 'asc' }],
           },
         },
       }),
@@ -595,14 +601,15 @@ export class CustomersService {
       }
 
       periodInvoicesKurus += debitKurus;
+      const linkedTripNos = invoice.trips.map((trip) => trip.tripNo).join(', ');
       entries.push({
         id: invoice.id,
         type: 'INVOICE',
         date: invoice.invoiceDate,
         createdAt: invoice.createdAt,
         referenceNo: invoice.invoiceNo,
-        description: invoice.trip
-          ? `Fatura ${invoice.invoiceNo} (${invoice.trip.tripNo})`
+        description: linkedTripNos
+          ? `Fatura ${invoice.invoiceNo} (${linkedTripNos})`
           : `Fatura ${invoice.invoiceNo}`,
         debitKurus,
         creditKurus: 0,

@@ -750,7 +750,6 @@ export class TripsService {
         throw new NotFoundException('Sefer bulunamadı.');
       }
 
-      await tx.invoice.deleteMany({ where: { tripId: id } });
       await tx.expense.deleteMany({ where: { tripId: id } });
       await tx.trip.delete({ where: { id } });
 
