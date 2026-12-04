@@ -336,16 +336,23 @@ describe('InvoicesService trip-matching rules', () => {
   it('rule 2: rejects create and update when any trip in tripIds belongs to a different customer', async () => {
     const { service, txMock } = createInvoicesHarness();
 
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({ id: TRIP_UUID_1, customerId: 'cust-marmara' }),
-    ]);
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        customerId: 'cust-anadolu',
-      }),
-    ]);
+    txMock.trip.findMany.mock.mockImplementation(
+      async (args: { where: Prisma.TripWhereInput }) => {
+        if (args.where.id === TRIP_UUID_1) {
+          return [makeMatchedTrip({ id: TRIP_UUID_1, customerId: 'cust-marmara' })];
+        }
+        if (args.where.id === TRIP_UUID_2) {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              customerId: 'cust-anadolu',
+            }),
+          ];
+        }
+        return [];
+      },
+    );
 
     await assert.rejects(
       () =>
@@ -359,27 +366,36 @@ describe('InvoicesService trip-matching rules', () => {
       (error: unknown) =>
         error instanceof BadRequestException && error.getStatus() === 400,
     );
+    assert.equal(txMock.trip.findMany.mock.callCount(), 2);
     assert.equal(txMock.invoice.create.mock.callCount(), 0);
 
     txMock.invoice.findUnique.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1' }),
     );
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' }),
-    ]);
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        customerId: 'cust-anadolu',
-      }),
-    ]);
+    txMock.trip.findMany.mock.mockImplementation(
+      async (args: { where: Prisma.TripWhereInput }) => {
+        if (args.where.id === TRIP_UUID_1) {
+          return [makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' })];
+        }
+        if (args.where.id === TRIP_UUID_2) {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              customerId: 'cust-anadolu',
+            }),
+          ];
+        }
+        return [];
+      },
+    );
 
     await assert.rejects(
       () => service.update('inv-1', { tripIds: [TRIP_UUID_1, TRIP_UUID_2] }),
       (error: unknown) =>
         error instanceof BadRequestException && error.getStatus() === 400,
     );
+    assert.equal(txMock.trip.findMany.mock.callCount(), 4);
     assert.equal(txMock.invoice.update.mock.callCount(), 0);
   });
 
@@ -392,16 +408,25 @@ describe('InvoicesService trip-matching rules', () => {
 
     for (const status of nonCompletedStatuses) {
       const { service, txMock } = createInvoicesHarness();
-      txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-        makeMatchedTrip({ id: TRIP_UUID_1, status: TripStatus.COMPLETED }),
-      ]);
-      txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-        makeMatchedTrip({
-          id: TRIP_UUID_2,
-          tripNo: 'NK-2026-000008',
-          status,
-        }),
-      ]);
+      txMock.trip.findMany.mock.mockImplementation(
+        async (args: { where: Prisma.TripWhereInput }) => {
+          if (args.where.id === TRIP_UUID_1) {
+            return [
+              makeMatchedTrip({ id: TRIP_UUID_1, status: TripStatus.COMPLETED }),
+            ];
+          }
+          if (args.where.id === TRIP_UUID_2) {
+            return [
+              makeMatchedTrip({
+                id: TRIP_UUID_2,
+                tripNo: 'NK-2026-000008',
+                status,
+              }),
+            ];
+          }
+          return [];
+        },
+      );
 
       await assert.rejects(
         () =>
@@ -415,36 +440,42 @@ describe('InvoicesService trip-matching rules', () => {
         (error: unknown) =>
           error instanceof BadRequestException && error.getStatus() === 400,
       );
+      assert.equal(txMock.trip.findMany.mock.callCount(), 2);
       assert.equal(txMock.invoice.create.mock.callCount(), 0);
 
       txMock.invoice.findUnique.mock.mockImplementationOnce(async () =>
         makeInvoiceRecord({ id: 'inv-1' }),
       );
-      txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-        makeMatchedTrip({ id: TRIP_UUID_2, status }),
-      ]);
 
       await assert.rejects(
         () => service.update('inv-1', { tripIds: [TRIP_UUID_2] }),
         (error: unknown) =>
           error instanceof BadRequestException && error.getStatus() === 400,
       );
+      assert.equal(txMock.trip.findMany.mock.callCount(), 3);
       assert.equal(txMock.invoice.update.mock.callCount(), 0);
     }
   });
 
   it('rule 4: rejects create and update when any trip in tripIds is already linked to another invoice', async () => {
     const { service, txMock } = createInvoicesHarness();
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: null }),
-    ]);
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        invoiceId: 'inv-other',
-      }),
-    ]);
+    txMock.trip.findMany.mock.mockImplementation(
+      async (args: { where: Prisma.TripWhereInput }) => {
+        if (args.where.id === TRIP_UUID_1) {
+          return [makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: null })];
+        }
+        if (args.where.id === TRIP_UUID_2) {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              invoiceId: 'inv-other',
+            }),
+          ];
+        }
+        return [];
+      },
+    );
 
     await assert.rejects(
       () =>
@@ -458,27 +489,36 @@ describe('InvoicesService trip-matching rules', () => {
       (error: unknown) =>
         error instanceof BadRequestException && error.getStatus() === 400,
     );
+    assert.equal(txMock.trip.findMany.mock.callCount(), 2);
     assert.equal(txMock.invoice.create.mock.callCount(), 0);
 
     txMock.invoice.findUnique.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1' }),
     );
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' }),
-    ]);
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        invoiceId: 'inv-other',
-      }),
-    ]);
+    txMock.trip.findMany.mock.mockImplementation(
+      async (args: { where: Prisma.TripWhereInput }) => {
+        if (args.where.id === TRIP_UUID_1) {
+          return [makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' })];
+        }
+        if (args.where.id === TRIP_UUID_2) {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              invoiceId: 'inv-other',
+            }),
+          ];
+        }
+        return [];
+      },
+    );
 
     await assert.rejects(
       () => service.update('inv-1', { tripIds: [TRIP_UUID_1, TRIP_UUID_2] }),
       (error: unknown) =>
         error instanceof BadRequestException && error.getStatus() === 400,
     );
+    assert.equal(txMock.trip.findMany.mock.callCount(), 4);
     assert.equal(txMock.invoice.update.mock.callCount(), 0);
   });
 
@@ -490,16 +530,32 @@ describe('InvoicesService trip-matching rules', () => {
     txMock.invoice.findUnique.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1', trips: [summary1] }),
     );
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' }),
-    ]);
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        invoiceId: null,
-      }),
-    ]);
+    txMock.trip.findMany.mock.mockImplementation(
+      async (args: { where: Prisma.TripWhereInput }) => {
+        if (args.where.id === TRIP_UUID_1) {
+          return [makeMatchedTrip({ id: TRIP_UUID_1, invoiceId: 'inv-1' })];
+        }
+        if (args.where.tripNo === 'NK-2026-000008') {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              invoiceId: null,
+            }),
+          ];
+        }
+        if (args.where.id === TRIP_UUID_2) {
+          return [
+            makeMatchedTrip({
+              id: TRIP_UUID_2,
+              tripNo: 'NK-2026-000008',
+              invoiceId: 'inv-1',
+            }),
+          ];
+        }
+        return [];
+      },
+    );
     txMock.invoice.update.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1', trips: [summary1, summary2] }),
     );
@@ -518,13 +574,6 @@ describe('InvoicesService trip-matching rules', () => {
     txMock.invoice.findUnique.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1', trips: [summary1, summary2] }),
     );
-    txMock.trip.findMany.mock.mockImplementationOnce(async () => [
-      makeMatchedTrip({
-        id: TRIP_UUID_2,
-        tripNo: 'NK-2026-000008',
-        invoiceId: 'inv-1',
-      }),
-    ]);
     txMock.invoice.update.mock.mockImplementationOnce(async () =>
       makeInvoiceRecord({ id: 'inv-1', trips: [summary2] }),
     );
