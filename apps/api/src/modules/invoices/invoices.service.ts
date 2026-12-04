@@ -45,7 +45,7 @@ export type UpdateInvoiceInput = Omit<
 > & {
   tripId?: string | null;
   tripQuery?: string | null;
-  tripIds?: string[];
+  tripIds?: Array<string | null> | null;
   withholdMode?: WithholdModeInput;
   paymentStatus?: InvoicePaymentStatusInput;
   paymentStatusLabel?: InvoicePaymentStatusInput;
@@ -88,7 +88,9 @@ export interface InvoiceResponse {
   invoiceNo: string;
   normalizedNo: string;
   customerId: string;
+  customerName: string;
   tripId: string | null;
+  tripIds: string[];
   baseAmount: number;
   vatRate: number;
   withholdMode: WithholdMode;
@@ -196,7 +198,9 @@ function enrichInvoice(invoice: InvoiceWithRelations): InvoiceResponse {
     invoiceNo: invoice.invoiceNo,
     normalizedNo: invoice.normalizedNo,
     customerId: invoice.customerId,
+    customerName: invoice.customer.name,
     tripId: invoice.tripId,
+    tripIds: invoice.tripId ? [invoice.tripId] : [],
     baseAmount: calc.baseAmount,
     vatRate: invoice.vatRate,
     withholdMode,
@@ -220,20 +224,26 @@ function enrichInvoice(invoice: InvoiceWithRelations): InvoiceResponse {
 function extractTripReference(dto: {
   tripId?: string | null;
   tripQuery?: string | null;
-  tripIds?: string[];
+  tripIds?: Array<string | null> | null;
 }): { provided: boolean; value: string | null } {
-  const tripIdTrimmed = dto.tripId?.trim() ?? '';
+  const tripIdTrimmed = typeof dto.tripId === 'string' ? dto.tripId.trim() : '';
   if (tripIdTrimmed.length > 0) {
     return { provided: true, value: tripIdTrimmed };
   }
 
-  const tripQueryTrimmed = dto.tripQuery?.trim() ?? '';
+  const tripQueryTrimmed =
+    typeof dto.tripQuery === 'string' ? dto.tripQuery.trim() : '';
   if (tripQueryTrimmed.length > 0) {
     return { provided: true, value: tripQueryTrimmed };
   }
 
   if (dto.tripIds !== undefined) {
-    const cleaned = dto.tripIds.map((id) => id.trim()).filter(Boolean);
+    if (dto.tripIds === null) {
+      return { provided: true, value: null };
+    }
+    const cleaned = dto.tripIds
+      .map((id) => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean);
     if (cleaned.length > 1) {
       throw new BadRequestException(
         'Bir fatura yalnızca tek bir sefere bağlanabilir.',
@@ -495,6 +505,12 @@ export class InvoicesService {
         if (tripRef.provided) {
           if (tripRef.value === null) {
             data.tripId = null;
+          } else if (
+            existing.tripId !== null &&
+            tripRef.value.toLowerCase() === existing.tripId.toLowerCase() &&
+            nextCustomerId === existing.customerId
+          ) {
+            // Preserve the already-linked trip without re-running link validation.
           } else {
             data.tripId = await this.resolveAndValidateTrip(
               tx,
@@ -560,17 +576,19 @@ export class InvoicesService {
   }
 
   async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const existing = await this.prisma.invoice.findUnique({
-      where: { id },
-      select: { id: true },
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.invoice.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Fatura bulunamadı.');
+      }
+
+      await tx.invoice.delete({ where: { id } });
+      return { deleted: true, id };
     });
-
-    if (!existing) {
-      throw new NotFoundException('Fatura bulunamadı.');
-    }
-
-    await this.prisma.invoice.delete({ where: { id } });
-    return { deleted: true, id };
   }
 
   private async resolveAndValidateTrip(

@@ -98,6 +98,19 @@ function formatTry(amount: number): string {
   }).format(amount);
 }
 
+function normalizeTripStatus(status?: string | null): TripStatus {
+  if (status === 'WAITING') {
+    return TripStatus.PLANNED;
+  }
+  if (status === 'ON_ROAD') {
+    return TripStatus.IN_TRANSIT;
+  }
+  if (status && (TRIP_STATUSES as readonly string[]).includes(status)) {
+    return status as TripStatus;
+  }
+  return TripStatus.PLANNED;
+}
+
 function createInitialValues(trip?: TripRecord | null): TripFormValues {
   if (!trip) {
     return {
@@ -129,17 +142,17 @@ function createInitialValues(trip?: TripRecord | null): TripFormValues {
     vehicleId: trip.vehicleId ?? '',
     plateText: (trip.plateSnapshot ?? '').toUpperCase(),
     driverId: trip.driverId ?? '',
-    origin: trip.origin,
-    destination: trip.destination,
+    origin: trip.origin ?? trip.fromLocation ?? '',
+    destination: trip.destination ?? trip.toLocation ?? '',
     waybillNo: trip.waybillNo ?? '',
-    cargoDescription: trip.cargoDescription ?? '',
+    cargoDescription: trip.cargoDescription ?? trip.loadDesc ?? '',
     weightKg: trip.weightKg ?? null,
     ratePerKg: trip.ratePerKg ?? null,
     freightAmount: trip.freightAmount ?? null,
     vatRate: trip.vatRate,
     withholdMode: trip.withholdMode,
     driverBonus: trip.driverBonus ?? null,
-    status: trip.status,
+    status: normalizeTripStatus(trip.status),
     notes: trip.notes ?? '',
   };
 }
@@ -151,7 +164,7 @@ export function TripFormSheet({
   onSuccess,
 }: TripFormSheetProps) {
   const isEditing = Boolean(trip);
-  const isLocked = Boolean(trip?.invoiceId);
+  const isLocked = Boolean(trip?.invoiceId ?? trip?.invoice?.id);
 
   const formId = useId();
   const titleId = useId();
@@ -343,8 +356,8 @@ export function TripFormSheet({
       ...prev,
       customerId: option.value,
       routeId: '',
-      vatRate: customer ? customer.defaultVatRate : prev.vatRate,
-      withholdMode: customer ? customer.defaultWithholdMode : prev.withholdMode,
+      vatRate: customer?.defaultVatRate ?? prev.vatRate,
+      withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
     }));
     setValidationError(null);
   };
@@ -411,6 +424,10 @@ export function TripFormSheet({
     event.preventDefault();
     setValidationError(null);
 
+    const vehicleId = values.vehicleId.trim() || null;
+    const driverId = values.driverId.trim() || null;
+    const routeId = values.routeId.trim() || null;
+
     if (!values.tripDate) {
       setValidationError('Sefer tarihi zorunludur.');
       return;
@@ -419,13 +436,13 @@ export function TripFormSheet({
       setValidationError('Müşteri seçimi zorunludur.');
       return;
     }
-    if (!values.vehicleId) {
+    if (!vehicleId) {
       setValidationError(
         'Kayıtlı bir araç seçin veya sistemde tanımlı bir plaka girin.',
       );
       return;
     }
-    if (!values.driverId) {
+    if (!driverId) {
       setValidationError('Sürücü seçimi zorunludur.');
       return;
     }
@@ -440,9 +457,9 @@ export function TripFormSheet({
       if (isEditing && trip) {
         const updatePayload: UpdateTripDto = {
           tripDate: values.tripDate,
-          vehicleId: values.vehicleId,
-          driverId: values.driverId,
-          routeId: values.routeId || null,
+          vehicleId,
+          driverId,
+          routeId,
           origin: values.origin.trim(),
           destination: values.destination.trim(),
           waybillNo: values.waybillNo.trim() || null,
@@ -470,9 +487,9 @@ export function TripFormSheet({
         const createPayload: CreateTripDto = {
           tripDate: values.tripDate,
           customerId: values.customerId,
-          vehicleId: values.vehicleId,
-          driverId: values.driverId,
-          routeId: values.routeId || null,
+          vehicleId,
+          driverId,
+          routeId,
           origin: values.origin.trim(),
           destination: values.destination.trim(),
           waybillNo: values.waybillNo.trim() || null,

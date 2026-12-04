@@ -44,7 +44,13 @@ const withholdModeSchema = z.enum([
   'NONE',
 ]);
 
-const vatRateSchema = z
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const vatRateSchema = z.coerce
   .number()
   .refine((val): val is (typeof VAT_RATES)[number] =>
     (VAT_RATES as readonly number[]).includes(val),
@@ -82,22 +88,22 @@ const tripListQuerySchema = z.object({
 const createTripBodySchema = z.object({
   tripDate: dateStringSchema,
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
-  routeId: z.string().min(1).nullable().optional(),
-  vehicleId: z.string().min(1).nullable().optional(),
-  driverId: z.string().min(1).nullable().optional(),
+  routeId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  vehicleId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  driverId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
   origin: z.string().trim().max(160).optional(),
   destination: z.string().trim().max(160).optional(),
   fromLocation: z.string().trim().max(160).optional(),
   toLocation: z.string().trim().max(160).optional(),
-  cargoDescription: z.string().trim().max(500).nullable().optional(),
-  loadDesc: z.string().trim().max(500).nullable().optional(),
-  weightKg: z.number().nonnegative().nullable().optional(),
-  ratePerKg: z.number().nonnegative().nullable().optional(),
-  freightAmount: z.number().nonnegative().nullable().optional(),
-  vatRate: vatRateSchema.optional(),
+  cargoDescription: z.preprocess(emptyToNull, z.string().trim().max(500).nullable().optional()),
+  loadDesc: z.preprocess(emptyToNull, z.string().trim().max(500).nullable().optional()),
+  weightKg: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
+  ratePerKg: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
+  freightAmount: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
+  vatRate: z.preprocess(emptyToUndefined, vatRateSchema.optional()),
   withholdMode: withholdModeSchema.optional(),
   status: tripStatusSchema.optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
+  notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
 const updateTripBodySchema = createTripBodySchema.partial();

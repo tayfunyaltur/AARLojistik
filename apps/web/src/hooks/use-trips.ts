@@ -21,6 +21,7 @@ export interface TripRecord {
   tripDate: string;
   customerId: string;
   customerName?: string;
+  customer?: { id: string; name: string };
   routeId?: string | null;
   vehicleId?: string | null;
   plateSnapshot?: string | null;
@@ -28,8 +29,11 @@ export interface TripRecord {
   driverNameSnapshot?: string | null;
   origin: string;
   destination: string;
+  fromLocation?: string;
+  toLocation?: string;
   waybillNo?: string | null;
   cargoDescription?: string | null;
+  loadDesc?: string | null;
   weightKg?: number | null;
   ratePerKg?: number | null;
   freightAmount: number;
@@ -41,6 +45,7 @@ export interface TripRecord {
   driverBonus?: number | null;
   status: TripStatus;
   invoiceId?: string | null;
+  invoice?: { id: string; invoiceNo?: string } | null;
   notes?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -114,6 +119,8 @@ async function invalidateTripDependents(queryClient: ReturnType<typeof useQueryC
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: tripKeys.all }),
     queryClient.invalidateQueries({ queryKey: ['customers'] }),
+    queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+    queryClient.invalidateQueries({ queryKey: ['expenses'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
     queryClient.invalidateQueries({ queryKey: ['reports'] }),
   ]);

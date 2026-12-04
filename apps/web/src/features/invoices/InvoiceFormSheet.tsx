@@ -291,20 +291,21 @@ export function InvoiceFormSheet({
 
   const customerOptions = useMemo<SearchableSheetOption[]>(
     () =>
-      customers.map((customer) => ({
-        value: customer.id,
-        label: customer.name,
-        subtitle:
-          [customer.taxOffice, customer.taxNumber].filter(Boolean).join(' · ') ||
-          undefined,
-        meta:
-          customer.paymentTermDays > 0
-            ? `${customer.paymentTermDays} gün vade`
-            : 'Peşin',
-        keywords: [customer.taxNumber ?? '', customer.phone ?? ''].filter(
-          Boolean,
-        ),
-      })),
+      customers.map((customer) => {
+        const paymentTermDays = customer.paymentTermDays ?? 0;
+        return {
+          value: customer.id,
+          label: customer.name,
+          subtitle:
+            [customer.taxOffice, customer.taxNumber]
+              .filter(Boolean)
+              .join(' · ') || undefined,
+          meta: paymentTermDays > 0 ? `${paymentTermDays} gün vade` : 'Peşin',
+          keywords: [customer.taxNumber ?? '', customer.phone ?? ''].filter(
+            Boolean,
+          ),
+        };
+      }),
     [customers],
   );
 
@@ -366,11 +367,10 @@ export function InvoiceFormSheet({
         return acc + (matched ? getTripBaseAmount(matched) : 0);
       }, 0);
 
+      const paymentTermDays = customer?.paymentTermDays ?? 0;
       const nextDueDate =
         prev.dueDate ||
-        (customer && customer.paymentTermDays > 0
-          ? addDays(prev.invoiceDate, customer.paymentTermDays)
-          : '');
+        (paymentTermDays > 0 ? addDays(prev.invoiceDate, paymentTermDays) : '');
 
       return {
         ...prev,
@@ -404,15 +404,16 @@ export function InvoiceFormSheet({
 
   const handleSelectCustomer = (option: SearchableSheetOption) => {
     const customer = customerMap.get(option.value);
+    const paymentTermDays = customer?.paymentTermDays ?? 0;
     setValues((prev) => ({
       ...prev,
       customerId: option.value,
       tripIds: prev.customerId === option.value ? prev.tripIds : [],
-      vatRate: customer ? customer.defaultVatRate : prev.vatRate,
-      withholdMode: customer ? customer.defaultWithholdMode : prev.withholdMode,
+      vatRate: customer?.defaultVatRate ?? prev.vatRate,
+      withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
       dueDate:
-        customer && customer.paymentTermDays > 0
-          ? addDays(prev.invoiceDate, customer.paymentTermDays)
+        paymentTermDays > 0
+          ? addDays(prev.invoiceDate, paymentTermDays)
           : prev.dueDate,
     }));
     setValidationError(null);

@@ -56,6 +56,8 @@ interface TripsTxMock {
   vehicle: { findUnique: ReturnType<typeof mock.fn> };
   driver: { findUnique: ReturnType<typeof mock.fn> };
   tripSequence: { update: ReturnType<typeof mock.fn> };
+  invoice: { deleteMany: ReturnType<typeof mock.fn> };
+  expense: { deleteMany: ReturnType<typeof mock.fn> };
   trip: {
     create: ReturnType<typeof mock.fn>;
     findUnique: ReturnType<typeof mock.fn>;
@@ -113,6 +115,8 @@ function createTripsHarness() {
     vehicle: { findUnique: mock.fn() },
     driver: { findUnique: mock.fn() },
     tripSequence: { update: mock.fn() },
+    invoice: { deleteMany: mock.fn() },
+    expense: { deleteMany: mock.fn() },
     trip: {
       create: mock.fn(),
       findUnique: mock.fn(),
@@ -409,32 +413,90 @@ describe('TripsService locked (invoiced) trip protection', () => {
     assert.equal(txMock.trip.update.mock.callCount(), 1);
   });
 
-  it('rejects deleting an invoiced trip with 400 and allows deleting an uninvoiced trip', async () => {
-    const { service, txMock } = createTripsHarness();
+  it('cascade-deletes linked invoices and expenses in a transaction before deleting the trip', async () => {
+    const { service, txMock, prismaMock } = createTripsHarness();
+    const callOrder: string[] = [];
 
     txMock.trip.findUnique.mock.mockImplementationOnce(async () => ({
       id: 'trip-1',
-      invoice: { id: 'inv-2026-01' },
     }));
-    await assert.rejects(
-      () => service.remove('trip-1'),
-      (error: unknown) =>
-        error instanceof BadRequestException && error.getStatus() === 400,
-    );
-    assert.equal(txMock.trip.delete.mock.callCount(), 0);
+    txMock.invoice.deleteMany.mock.mockImplementationOnce(async () => {
+      callOrder.push('invoice.deleteMany');
+      return { count: 1 };
+    });
+    txMock.expense.deleteMany.mock.mockImplementationOnce(async () => {
+      callOrder.push('expense.deleteMany');
+      return { count: 2 };
+    });
+    txMock.trip.delete.mock.mockImplementationOnce(async () => {
+      callOrder.push('trip.delete');
+      return { id: 'trip-1' };
+    });
+
+    const removed = await service.remove('trip-1');
+
+    assert.deepEqual(removed, { deleted: true, id: 'trip-1' });
+    assert.equal(prismaMock.$transaction.mock.callCount(), 1);
+    assert.deepEqual(callOrder, [
+      'invoice.deleteMany',
+      'expense.deleteMany',
+      'trip.delete',
+    ]);
+    assert.deepEqual(txMock.invoice.deleteMany.mock.calls[0]?.arguments, [
+      { where: { tripId: 'trip-1' } },
+    ]);
+    assert.deepEqual(txMock.expense.deleteMany.mock.calls[0]?.arguments, [
+      { where: { tripId: 'trip-1' } },
+    ]);
+    assert.deepEqual(txMock.trip.delete.mock.calls[0]?.arguments, [
+      { where: { id: 'trip-1' } },
+    ]);
 
     txMock.trip.findUnique.mock.mockImplementationOnce(async () => null);
     await assert.rejects(() => service.remove('missing'), NotFoundException);
+    assert.equal(txMock.invoice.deleteMany.mock.callCount(), 1);
+    assert.equal(txMock.expense.deleteMany.mock.callCount(), 1);
+    assert.equal(txMock.trip.delete.mock.callCount(), 1);
+  });
 
-    txMock.trip.findUnique.mock.mockImplementationOnce(async () => ({
-      id: 'trip-2',
-      invoice: null,
-    }));
-    txMock.trip.delete.mock.mockImplementationOnce(async () => ({
-      id: 'trip-2',
-    }));
+  it('enriches trip responses with origin, destination, cargoDescription, invoiceId, and customerName', async () => {
+    const { service, txMock } = createTripsHarness();
 
-    const removed = await service.remove('trip-2');
-    assert.deepEqual(removed, { deleted: true, id: 'trip-2' });
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () =>
+      makeTripRecord({
+        fromLocation: 'İzmir',
+        toLocation: 'Bursa',
+        loadDesc: 'Tekstil kolileri',
+        customer: { id: 'cust-ege', name: 'Ege Tekstil Sanayi A.Ş.' },
+        invoice: {
+          id: 'inv-2026-44',
+          invoiceNo: 'FTR-2026-044',
+          invoiceDate: new Date('2026-03-18T00:00:00.000Z'),
+          paymentStatusLabel: PaymentStatusLabel.UNPAID,
+        },
+      }),
+    );
+
+    const invoicedTrip = await service.findOne('trip-1');
+
+    assert.equal(invoicedTrip.origin, 'İzmir');
+    assert.equal(invoicedTrip.destination, 'Bursa');
+    assert.equal(invoicedTrip.cargoDescription, 'Tekstil kolileri');
+    assert.equal(invoicedTrip.invoiceId, 'inv-2026-44');
+    assert.equal(invoicedTrip.customerName, 'Ege Tekstil Sanayi A.Ş.');
+    assert.equal(invoicedTrip.isInvoiced, true);
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () =>
+      makeTripRecord({
+        loadDesc: null,
+        invoice: null,
+      }),
+    );
+
+    const uninvoicedTrip = await service.findOne('trip-2');
+
+    assert.equal(uninvoicedTrip.cargoDescription, null);
+    assert.equal(uninvoicedTrip.invoiceId, null);
+    assert.equal(uninvoicedTrip.isInvoiced, false);
   });
 });

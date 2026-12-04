@@ -16,14 +16,18 @@ export interface RouteRecord {
   id: string;
   customerId?: string | null;
   customerName?: string | null;
+  customer?: { id: string; name: string };
   origin: string;
   destination: string;
+  fromLocation?: string;
+  toLocation?: string;
   distanceKm?: number | null;
   defaultRatePerKg?: number | null;
+  ratePerKg?: number | string | null;
   defaultFreightAmount?: number | null;
   defaultDriverBonus?: number | null;
   notes?: string | null;
-  isActive: boolean;
+  isActive?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
