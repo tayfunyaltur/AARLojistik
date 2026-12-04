@@ -413,17 +413,13 @@ describe('TripsService locked (invoiced) trip protection', () => {
     assert.equal(txMock.trip.update.mock.callCount(), 1);
   });
 
-  it('cascade-deletes linked invoices and expenses in a transaction before deleting the trip', async () => {
+  it('deletes linked expenses in a transaction before deleting the trip without deleting invoices', async () => {
     const { service, txMock, prismaMock } = createTripsHarness();
     const callOrder: string[] = [];
 
     txMock.trip.findUnique.mock.mockImplementationOnce(async () => ({
       id: 'trip-1',
     }));
-    txMock.invoice.deleteMany.mock.mockImplementationOnce(async () => {
-      callOrder.push('invoice.deleteMany');
-      return { count: 1 };
-    });
     txMock.expense.deleteMany.mock.mockImplementationOnce(async () => {
       callOrder.push('expense.deleteMany');
       return { count: 2 };
@@ -437,14 +433,8 @@ describe('TripsService locked (invoiced) trip protection', () => {
 
     assert.deepEqual(removed, { deleted: true, id: 'trip-1' });
     assert.equal(prismaMock.$transaction.mock.callCount(), 1);
-    assert.deepEqual(callOrder, [
-      'invoice.deleteMany',
-      'expense.deleteMany',
-      'trip.delete',
-    ]);
-    assert.deepEqual(txMock.invoice.deleteMany.mock.calls[0]?.arguments, [
-      { where: { tripId: 'trip-1' } },
-    ]);
+    assert.deepEqual(callOrder, ['expense.deleteMany', 'trip.delete']);
+    assert.equal(txMock.invoice.deleteMany.mock.callCount(), 0);
     assert.deepEqual(txMock.expense.deleteMany.mock.calls[0]?.arguments, [
       { where: { tripId: 'trip-1' } },
     ]);
@@ -454,7 +444,7 @@ describe('TripsService locked (invoiced) trip protection', () => {
 
     txMock.trip.findUnique.mock.mockImplementationOnce(async () => null);
     await assert.rejects(() => service.remove('missing'), NotFoundException);
-    assert.equal(txMock.invoice.deleteMany.mock.callCount(), 1);
+    assert.equal(txMock.invoice.deleteMany.mock.callCount(), 0);
     assert.equal(txMock.expense.deleteMany.mock.callCount(), 1);
     assert.equal(txMock.trip.delete.mock.callCount(), 1);
   });
