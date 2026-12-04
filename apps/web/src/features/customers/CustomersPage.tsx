@@ -338,12 +338,15 @@ export function CustomersPage() {
         key: 'paymentTermDays',
         header: 'Vade',
         align: 'right',
-        sortValue: (customer) => customer.paymentTermDays,
-        render: (customer) => (
-          <span className="tabular-nums text-slate-600">
-            {customer.paymentTermDays > 0 ? `${customer.paymentTermDays} gün` : 'Peşin'}
-          </span>
-        ),
+        sortValue: (customer) => customer.paymentTermDays ?? 0,
+        render: (customer) => {
+          const paymentTermDays = customer.paymentTermDays ?? 0;
+          return (
+            <span className="tabular-nums text-slate-600">
+              {paymentTermDays > 0 ? `${paymentTermDays} gün` : 'Peşin'}
+            </span>
+          );
+        },
       },
       {
         key: 'balance',
