@@ -36,7 +36,7 @@ function makeCustomer(overrides: Partial<Customer> = {}): Customer {
   return {
     id: 'cust-marmara',
     name: 'Marmara Gıda Lojistik A.Ş.',
-    normalizedName: 'marmara gida lojistik a.s.',
+    normalizedName: 'marmara gıda lojistik a.ş.',
     phone: '0212 555 44 33',
     taxInfo: 'Büyük Mükellefler / 6120458910',
     note: 'Aylık fatura kesilir',
@@ -162,7 +162,7 @@ describe('CustomersService.update', () => {
     const { service, prismaMock } = createCustomersHarness();
     const updatedCustomer = makeCustomer({
       name: 'Anadolu Çelik Sanayi',
-      normalizedName: 'anadolu celik sanayi',
+      normalizedName: 'anadolu çelik sanayi',
       phone: '0232 411 22 00',
       taxInfo: 'Konak VD / 1092837465',
       note: 'Vade 30 gün',
@@ -170,7 +170,7 @@ describe('CustomersService.update', () => {
 
     prismaMock.customer.findUnique.mock.mockImplementationOnce(async () => ({
       id: 'cust-marmara',
-      normalizedName: 'marmara gida lojistik a.s.',
+      normalizedName: 'marmara gıda lojistik a.ş.',
     }));
     prismaMock.customer.findFirst.mock.mockImplementationOnce(async () => null);
     prismaMock.customer.update.mock.mockImplementationOnce(
@@ -192,7 +192,7 @@ describe('CustomersService.update', () => {
         where: { id: 'cust-marmara' },
         data: {
           name: 'Anadolu Çelik Sanayi',
-          normalizedName: 'anadolu celik sanayi',
+          normalizedName: 'anadolu çelik sanayi',
           phone: '0232 411 22 00',
           taxInfo: 'Konak VD / 1092837465',
           note: 'Vade 30 gün',
@@ -216,7 +216,7 @@ describe('CustomersService.update', () => {
     const { service, prismaMock } = createCustomersHarness();
     prismaMock.customer.findUnique.mock.mockImplementationOnce(async () => ({
       id: 'cust-marmara',
-      normalizedName: 'marmara gida lojistik a.s.',
+      normalizedName: 'marmara gıda lojistik a.ş.',
     }));
 
     await assert.rejects(
@@ -230,7 +230,7 @@ describe('CustomersService.update', () => {
     const { service, prismaMock } = createCustomersHarness();
     prismaMock.customer.findUnique.mock.mockImplementationOnce(async () => ({
       id: 'cust-marmara',
-      normalizedName: 'marmara gida lojistik a.s.',
+      normalizedName: 'marmara gıda lojistik a.ş.',
     }));
     prismaMock.customer.findFirst.mock.mockImplementationOnce(async () => ({
       id: 'cust-other',

@@ -4,6 +4,8 @@ build/
 coverage/
 .turbo/
 *.tsbuildinfo
+.swarmforge/
+
 
 .env
 .env.local
