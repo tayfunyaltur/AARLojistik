@@ -15,6 +15,15 @@ import type {
 } from '@aar/shared-domain';
 import { apiClient, normalizeApiError, type ApiError } from '../lib/api-client';
 
+export interface InvoiceLinkedTrip {
+  id: string;
+  tripNo: string;
+  tripDate: string;
+  fromLocation: string;
+  toLocation: string;
+  status: string;
+}
+
 export interface InvoiceRecord {
   id: string;
   invoiceNo: string;
@@ -24,6 +33,8 @@ export interface InvoiceRecord {
   customerName?: string;
   tripId?: string | null;
   tripIds?: string[];
+  trip?: InvoiceLinkedTrip | null;
+  trips?: InvoiceLinkedTrip[];
   baseAmount: number;
   vatRate: VatRate;
   vatAmount: number;
@@ -74,6 +85,9 @@ function buildInvoiceParams(filters?: InvoiceFilters): Record<string, string | n
   }
   if (filters.customerId) {
     params.customerId = filters.customerId;
+  }
+  if (filters.tripId) {
+    params.tripId = filters.tripId;
   }
   if (filters.paymentStatus) {
     params.paymentStatus = filters.paymentStatus;
