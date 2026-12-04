@@ -356,8 +356,8 @@ export function TripFormSheet({
       ...prev,
       customerId: option.value,
       routeId: '',
-      vatRate: customer ? customer.defaultVatRate : prev.vatRate,
-      withholdMode: customer ? customer.defaultWithholdMode : prev.withholdMode,
+      vatRate: customer?.defaultVatRate ?? prev.vatRate,
+      withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
     }));
     setValidationError(null);
   };
