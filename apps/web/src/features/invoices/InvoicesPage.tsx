@@ -79,11 +79,82 @@ function resolveRemaining(invoice: InvoiceRecord): number {
   return Math.max(0, invoice.netCollectible - paid);
 }
 
-function resolveTripCount(invoice: InvoiceRecord): number {
-  if (invoice.tripIds && invoice.tripIds.length > 0) {
-    return invoice.tripIds.length;
+interface ResolvedInvoiceTrips {
+  count: number;
+  tripNos: string[];
+}
+
+function resolveLinkedTrips(invoice: InvoiceRecord): ResolvedInvoiceTrips {
+  if (invoice.trips && invoice.trips.length > 0) {
+    const tripNos = invoice.trips.map((trip) => trip.tripNo);
+    const count = Math.max(tripNos.length, invoice.tripIds?.length ?? 0);
+    return { count, tripNos };
   }
-  return invoice.tripId ? 1 : 0;
+  if (invoice.trip) {
+    const count = Math.max(1, invoice.tripIds?.length ?? 0);
+    return { count, tripNos: [invoice.trip.tripNo] };
+  }
+  if (invoice.tripIds && invoice.tripIds.length > 0) {
+    return { count: invoice.tripIds.length, tripNos: [] };
+  }
+  if (invoice.tripId) {
+    return { count: 1, tripNos: [] };
+  }
+  return { count: 0, tripNos: [] };
+}
+
+function InvoiceTripBadges({ invoice }: { invoice: InvoiceRecord }) {
+  const { count, tripNos } = resolveLinkedTrips(invoice);
+
+  if (count === 0) {
+    return <span className="text-slate-400">—</span>;
+  }
+
+  if (tripNos.length === 0) {
+    return (
+      <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-700">
+        {count} sefer
+      </span>
+    );
+  }
+
+  const tooltip = tripNos.join(', ');
+
+  if (count <= 2 && tripNos.length === count) {
+    return (
+      <div
+        title={tooltip}
+        aria-label={`${count} bağlı sefer: ${tooltip}`}
+        className="flex flex-wrap items-center gap-1"
+      >
+        {tripNos.map((tripNo) => (
+          <span
+            key={tripNo}
+            className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700"
+          >
+            {tripNo}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  const extraCount = count - 1;
+
+  return (
+    <div
+      title={tooltip}
+      aria-label={`${count} bağlı sefer: ${tooltip}`}
+      className="inline-flex flex-wrap items-center gap-1"
+    >
+      <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+        {tripNos[0]}
+      </span>
+      <span className="inline-flex items-center rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700">
+        +{extraCount}
+      </span>
+    </div>
+  );
 }
 
 export function InvoicesPage() {
@@ -314,19 +385,10 @@ export function InvoicesPage() {
       },
       {
         key: 'trips',
-        header: 'Sefer',
-        align: 'center',
-        sortValue: (invoice) => resolveTripCount(invoice),
-        render: (invoice) => {
-          const count = resolveTripCount(invoice);
-          return count > 0 ? (
-            <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-700">
-              {count} sefer
-            </span>
-          ) : (
-            <span className="text-slate-400">—</span>
-          );
-        },
+        header: 'Seferler',
+        align: 'left',
+        sortValue: (invoice) => resolveLinkedTrips(invoice).count,
+        render: (invoice) => <InvoiceTripBadges invoice={invoice} />,
       },
       {
         key: 'baseAmount',
@@ -661,7 +723,7 @@ export function InvoicesPage() {
             customerNameById.get(invoice.customerId) ??
             '—';
           const remaining = resolveRemaining(invoice);
-          const tripCount = resolveTripCount(invoice);
+          const tripCount = resolveLinkedTrips(invoice).count;
           const isStatusUpdating =
             updatingStatusId === invoice.id || updateInvoiceStatus.isPending;
           const isQuickStatus = QUICK_PAYMENT_STATUSES.includes(
@@ -754,10 +816,10 @@ export function InvoicesPage() {
                 </div>
                 <div className="min-w-0">
                   <dt className="text-[11px] uppercase tracking-wide text-slate-400">
-                    Bağlı Sefer
+                    {tripCount > 1 ? `Bağlı Seferler (${tripCount})` : 'Bağlı Sefer'}
                   </dt>
                   <dd className="mt-0.5 text-slate-700">
-                    {tripCount > 0 ? `${tripCount} sefer` : '—'}
+                    <InvoiceTripBadges invoice={invoice} />
                   </dd>
                 </div>
               </dl>
