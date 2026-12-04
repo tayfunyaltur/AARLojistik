@@ -28,6 +28,7 @@ interface TripRecordFixture {
   vatRate: number;
   withholdMode: string;
   status: TripStatus;
+  invoiceId: string | null;
   createdById: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -89,6 +90,7 @@ function makeTripRecord(
     vatRate: 20,
     withholdMode: WithholdMode.AUTO,
     status: TripStatus.COMPLETED,
+    invoiceId: overrides.invoice?.id ?? null,
     createdById: 'user-ops',
     createdAt: now,
     updatedAt: now,
