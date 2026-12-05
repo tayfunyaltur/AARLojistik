@@ -39,6 +39,7 @@ import { useCustomers } from '../../hooks/use-customers';
 import {
   useCreateInvoice,
   useUpdateInvoice,
+  type InvoiceLinkedTrip,
   type InvoiceRecord,
 } from '../../hooks/use-invoices';
 import { useTrips, type TripRecord } from '../../hooks/use-trips';
@@ -100,6 +101,21 @@ function formatTry(amount: number): string {
   }).format(Number.isFinite(amount) ? amount : 0);
 }
 
+interface SelectableTrip {
+  id: string;
+  tripNo: string;
+  customerId: string;
+  customerName?: string;
+  origin: string;
+  destination: string;
+  plateSnapshot?: string | null;
+  waybillNo?: string | null;
+  baseAmount: number | null;
+  vatRate?: VatRate;
+  withholdMode?: WithholdMode;
+  isAlreadyLinked: boolean;
+}
+
 function getTripBaseAmount(trip: TripRecord): number {
   if (Number.isFinite(trip.freightAmount) && trip.freightAmount > 0) {
     return trip.freightAmount;
@@ -113,7 +129,10 @@ function getTripBaseAmount(trip: TripRecord): number {
   }).baseAmount;
 }
 
-function matchesTripQuery(trip: TripRecord, normalizedQuery: string): boolean {
+function matchesTripQuery(
+  trip: SelectableTrip,
+  normalizedQuery: string,
+): boolean {
   if (!normalizedQuery) {
     return true;
   }
@@ -142,6 +161,37 @@ function matchesTripQuery(trip: TripRecord, normalizedQuery: string): boolean {
   return haystack.includes(normalizedQuery);
 }
 
+function resolveInitialTripIds(invoice: InvoiceRecord): string[] {
+  if (invoice.tripIds && invoice.tripIds.length > 0) {
+    return Array.from(new Set(invoice.tripIds));
+  }
+  if (invoice.trips && invoice.trips.length > 0) {
+    return Array.from(new Set(invoice.trips.map((trip) => trip.id)));
+  }
+  if (invoice.trip?.id) {
+    return [invoice.trip.id];
+  }
+  if (invoice.tripId) {
+    return [invoice.tripId];
+  }
+  return [];
+}
+
+function extractInvoiceLinkedTrips(
+  invoice?: InvoiceRecord | null,
+): InvoiceLinkedTrip[] {
+  if (!invoice) {
+    return [];
+  }
+  if (invoice.trips && invoice.trips.length > 0) {
+    return invoice.trips;
+  }
+  if (invoice.trip) {
+    return [invoice.trip];
+  }
+  return [];
+}
+
 function createInitialValues(invoice?: InvoiceRecord | null): InvoiceFormValues {
   if (!invoice) {
     return {
@@ -158,19 +208,12 @@ function createInitialValues(invoice?: InvoiceRecord | null): InvoiceFormValues 
     };
   }
 
-  const existingTripIds =
-    invoice.tripIds && invoice.tripIds.length > 0
-      ? invoice.tripIds
-      : invoice.tripId
-        ? [invoice.tripId]
-        : [];
-
   return {
     invoiceNo: invoice.invoiceNo,
     invoiceDate: toDateInputValue(invoice.invoiceDate) || getTodayDateString(),
     dueDate: toDateInputValue(invoice.dueDate),
     customerId: invoice.customerId,
-    tripIds: existingTripIds,
+    tripIds: resolveInitialTripIds(invoice),
     baseAmount: invoice.baseAmount,
     vatRate: invoice.vatRate,
     withholdMode: invoice.withholdMode,
@@ -198,6 +241,9 @@ export function InvoiceFormSheet({
   const [values, setValues] = useState<InvoiceFormValues>(() =>
     createInitialValues(invoice),
   );
+  const [isBaseAmountManual, setIsBaseAmountManual] = useState<boolean>(() =>
+    Boolean(invoice),
+  );
   const [tripQuickQuery, setTripQuickQuery] = useState('');
   const [activePicker, setActivePicker] = useState<ActivePicker>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -221,6 +267,7 @@ export function InvoiceFormSheet({
     }
 
     setValues(createInitialValues(invoice));
+    setIsBaseAmountManual(Boolean(invoice));
     setTripQuickQuery('');
     setValidationError(null);
     createInvoice.reset();
@@ -259,35 +306,108 @@ export function InvoiceFormSheet({
     return map;
   }, [customers]);
 
-  const tripMap = useMemo(() => {
-    const map = new Map<string, TripRecord>();
+  const { selectableTrips, tripMap } = useMemo(() => {
+    const map = new Map<string, SelectableTrip>();
+
     for (const trip of uninvoicedTrips) {
-      map.set(trip.id, trip);
+      const normalizedTrip: SelectableTrip = {
+        id: trip.id,
+        tripNo: trip.tripNo,
+        customerId: trip.customerId,
+        customerName:
+          trip.customerName ?? customerMap.get(trip.customerId)?.name,
+        origin: trip.origin || trip.fromLocation || '',
+        destination: trip.destination || trip.toLocation || '',
+        plateSnapshot: trip.plateSnapshot,
+        waybillNo: trip.waybillNo,
+        baseAmount: getTripBaseAmount(trip),
+        vatRate: trip.vatRate,
+        withholdMode: trip.withholdMode,
+        isAlreadyLinked: false,
+      };
+      map.set(trip.id, normalizedTrip);
     }
-    return map;
-  }, [uninvoicedTrips]);
+
+    if (invoice) {
+      const invoiceCustomerName =
+        invoice.customerName ?? customerMap.get(invoice.customerId)?.name;
+      for (const linked of extractInvoiceLinkedTrips(invoice)) {
+        if (!map.has(linked.id)) {
+          map.set(linked.id, {
+            id: linked.id,
+            tripNo: linked.tripNo,
+            customerId: invoice.customerId,
+            customerName: invoiceCustomerName,
+            origin: linked.fromLocation,
+            destination: linked.toLocation,
+            baseAmount: null,
+            isAlreadyLinked: true,
+          });
+        }
+      }
+    }
+
+    return {
+      selectableTrips: Array.from(map.values()),
+      tripMap: map,
+    };
+  }, [uninvoicedTrips, invoice, customerMap]);
 
   const selectedCustomer = values.customerId
     ? customerMap.get(values.customerId) ?? null
     : null;
 
-  const selectedTrips = useMemo(
-    () =>
-      values.tripIds
-        .map((id) => tripMap.get(id))
-        .filter((item): item is TripRecord => Boolean(item)),
-    [values.tripIds, tripMap],
+  const selectedTripIdSet = useMemo(
+    () => new Set(values.tripIds),
+    [values.tripIds],
   );
+
+  const eligibleTrips = useMemo(() => {
+    if (!values.customerId) {
+      return selectableTrips;
+    }
+    return selectableTrips.filter(
+      (trip) => trip.customerId === values.customerId,
+    );
+  }, [selectableTrips, values.customerId]);
+
+  const availableTripCount = useMemo(
+    () =>
+      eligibleTrips.filter((trip) => !selectedTripIdSet.has(trip.id)).length,
+    [eligibleTrips, selectedTripIdSet],
+  );
+
+  const tripFreightSummary = useMemo(() => {
+    let knownSum = 0;
+    let knownCount = 0;
+    for (const id of values.tripIds) {
+      const trip = tripMap.get(id);
+      if (trip && trip.baseAmount !== null) {
+        knownSum += trip.baseAmount;
+        knownCount += 1;
+      }
+    }
+    return {
+      knownSum,
+      knownCount,
+      allKnown: values.tripIds.length > 0 && knownCount === values.tripIds.length,
+    };
+  }, [values.tripIds, tripMap]);
 
   const quickMatchingTrips = useMemo(() => {
     const normalized = norm(tripQuickQuery);
     if (!normalized) {
       return [];
     }
-    return uninvoicedTrips
+    return eligibleTrips
       .filter((trip) => matchesTripQuery(trip, normalized))
-      .slice(0, 5);
-  }, [tripQuickQuery, uninvoicedTrips]);
+      .sort((a, b) => {
+        const aSelected = selectedTripIdSet.has(a.id) ? 1 : 0;
+        const bSelected = selectedTripIdSet.has(b.id) ? 1 : 0;
+        return aSelected - bSelected;
+      })
+      .slice(0, 6);
+  }, [tripQuickQuery, eligibleTrips, selectedTripIdSet]);
 
   const customerOptions = useMemo<SearchableSheetOption[]>(
     () =>
@@ -309,37 +429,51 @@ export function InvoiceFormSheet({
     [customers],
   );
 
-  const tripOptions = useMemo<SearchableSheetOption[]>(
-    () =>
-      uninvoicedTrips.map((trip) => {
-        const customerName =
-          trip.customerName ?? customerMap.get(trip.customerId)?.name ?? '';
-        const base = getTripBaseAmount(trip);
-        const lastSix = trip.tripNo.replace(/\D/g, '').slice(-6);
-        return {
-          value: trip.id,
-          label: trip.tripNo,
-          subtitle: [
-            customerName,
-            `${trip.origin} → ${trip.destination}`,
-            trip.plateSnapshot?.toUpperCase(),
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          meta: formatTry(base),
-          badge: lastSix ? `#${lastSix}` : undefined,
-          keywords: [
-            trip.tripNo,
-            lastSix,
-            customerName,
-            trip.origin,
-            trip.destination,
-            trip.plateSnapshot ?? '',
-          ].filter(Boolean),
-        };
-      }),
-    [uninvoicedTrips, customerMap],
-  );
+  const tripOptions = useMemo<SearchableSheetOption[]>(() => {
+    const sorted = [...eligibleTrips].sort((a, b) => {
+      const aSelected = selectedTripIdSet.has(a.id) ? 1 : 0;
+      const bSelected = selectedTripIdSet.has(b.id) ? 1 : 0;
+      return aSelected - bSelected;
+    });
+
+    return sorted.map((trip) => {
+      const isSelected = selectedTripIdSet.has(trip.id);
+      const customerName =
+        trip.customerName ?? customerMap.get(trip.customerId)?.name ?? '';
+      const lastSix = trip.tripNo.replace(/\D/g, '').slice(-6);
+      const routeText =
+        trip.origin || trip.destination
+          ? `${trip.origin} → ${trip.destination}`
+          : '';
+      return {
+        value: trip.id,
+        label: trip.tripNo,
+        subtitle: [
+          customerName,
+          routeText,
+          trip.plateSnapshot?.toUpperCase(),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        meta:
+          trip.baseAmount !== null
+            ? formatTry(trip.baseAmount)
+            : trip.isAlreadyLinked
+              ? 'Mevcut sefer'
+              : undefined,
+        badge: isSelected ? 'Bağlı' : lastSix ? `#${lastSix}` : undefined,
+        disabled: isSelected,
+        keywords: [
+          trip.tripNo,
+          lastSix,
+          customerName,
+          trip.origin,
+          trip.destination,
+          trip.plateSnapshot ?? '',
+        ].filter(Boolean),
+      };
+    });
+  }, [eligibleTrips, selectedTripIdSet, customerMap]);
 
   const calculation = useMemo(
     () =>
@@ -351,21 +485,43 @@ export function InvoiceFormSheet({
     [values.baseAmount, values.vatRate, values.withholdMode],
   );
 
-  const applySelectedTrip = (trip: TripRecord) => {
+  const computeKnownSum = (
+    ids: ReadonlyArray<string>,
+    overrideTrip?: SelectableTrip,
+  ): { sum: number; allKnown: boolean } => {
+    let sum = 0;
+    let knownCount = 0;
+    for (const id of ids) {
+      const matched =
+        overrideTrip && id === overrideTrip.id ? overrideTrip : tripMap.get(id);
+      if (matched && matched.baseAmount !== null) {
+        sum += matched.baseAmount;
+        knownCount += 1;
+      }
+    }
+    return {
+      sum,
+      allKnown: ids.length > 0 && knownCount === ids.length,
+    };
+  };
+
+  const applySelectedTrip = (trip: SelectableTrip) => {
     const customer = customerMap.get(trip.customerId);
     setValues((prev) => {
+      if (prev.tripIds.includes(trip.id)) {
+        return prev;
+      }
+
       const sameCustomer =
         prev.customerId === '' || prev.customerId === trip.customerId;
       const nextTripIds = sameCustomer
-        ? prev.tripIds.includes(trip.id)
-          ? prev.tripIds
-          : [...prev.tripIds, trip.id]
+        ? [...prev.tripIds, trip.id]
         : [trip.id];
+      const isFirstTrip = prev.tripIds.length === 0 || !sameCustomer;
 
-      const summedBase = nextTripIds.reduce((acc, id) => {
-        const matched = id === trip.id ? trip : tripMap.get(id);
-        return acc + (matched ? getTripBaseAmount(matched) : 0);
-      }, 0);
+      const { sum, allKnown } = computeKnownSum(nextTripIds, trip);
+      const nextBaseAmount =
+        !isBaseAmountManual && allKnown ? sum : prev.baseAmount;
 
       const paymentTermDays = customer?.paymentTermDays ?? 0;
       const nextDueDate =
@@ -376,9 +532,13 @@ export function InvoiceFormSheet({
         ...prev,
         customerId: trip.customerId,
         tripIds: nextTripIds,
-        baseAmount: summedBase > 0 ? summedBase : getTripBaseAmount(trip),
-        vatRate: trip.vatRate,
-        withholdMode: trip.withholdMode,
+        baseAmount: nextBaseAmount,
+        vatRate:
+          isFirstTrip && trip.vatRate !== undefined ? trip.vatRate : prev.vatRate,
+        withholdMode:
+          isFirstTrip && trip.withholdMode !== undefined
+            ? trip.withholdMode
+            : prev.withholdMode,
         dueDate: nextDueDate,
       };
     });
@@ -389,15 +549,21 @@ export function InvoiceFormSheet({
   const handleRemoveTrip = (tripId: string) => {
     setValues((prev) => {
       const remainingIds = prev.tripIds.filter((id) => id !== tripId);
-      const summedBase = remainingIds.reduce((acc, id) => {
-        const matched = tripMap.get(id);
-        return acc + (matched ? getTripBaseAmount(matched) : 0);
-      }, 0);
+      const { sum, allKnown } = computeKnownSum(remainingIds);
+
+      let nextBaseAmount = prev.baseAmount;
+      if (!isBaseAmountManual) {
+        if (remainingIds.length === 0) {
+          nextBaseAmount = null;
+        } else if (allKnown) {
+          nextBaseAmount = sum;
+        }
+      }
 
       return {
         ...prev,
         tripIds: remainingIds,
-        baseAmount: remainingIds.length > 0 ? summedBase : prev.baseAmount,
+        baseAmount: nextBaseAmount,
       };
     });
   };
@@ -405,17 +571,22 @@ export function InvoiceFormSheet({
   const handleSelectCustomer = (option: SearchableSheetOption) => {
     const customer = customerMap.get(option.value);
     const paymentTermDays = customer?.paymentTermDays ?? 0;
-    setValues((prev) => ({
-      ...prev,
-      customerId: option.value,
-      tripIds: prev.customerId === option.value ? prev.tripIds : [],
-      vatRate: customer?.defaultVatRate ?? prev.vatRate,
-      withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
-      dueDate:
-        paymentTermDays > 0
-          ? addDays(prev.invoiceDate, paymentTermDays)
-          : prev.dueDate,
-    }));
+    setValues((prev) => {
+      const customerChanged = prev.customerId !== option.value;
+      return {
+        ...prev,
+        customerId: option.value,
+        tripIds: customerChanged ? [] : prev.tripIds,
+        baseAmount:
+          customerChanged && !isBaseAmountManual ? null : prev.baseAmount,
+        vatRate: customer?.defaultVatRate ?? prev.vatRate,
+        withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
+        dueDate:
+          paymentTermDays > 0
+            ? addDays(prev.invoiceDate, paymentTermDays)
+            : prev.dueDate,
+      };
+    });
     setValidationError(null);
   };
 
@@ -553,7 +724,9 @@ export function InvoiceFormSheet({
                       Tamamlanmış Sefer Bağla
                     </label>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Sefer numarası veya son 6 hane ile arayın.
+                      {values.customerId
+                        ? 'Seçili müşteriye ait birden fazla seferi ekleyebilirsiniz.'
+                        : 'Sefer numarası veya son 6 hane ile arayın; birden fazla sefer bağlanabilir.'}
                     </p>
                   </div>
                   <button
@@ -563,7 +736,7 @@ export function InvoiceFormSheet({
                     className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
                   >
                     <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                    Tüm Seferler ({uninvoicedTrips.length})
+                    Sefer Ekle ({availableTripCount})
                   </button>
                 </div>
 
@@ -589,6 +762,19 @@ export function InvoiceFormSheet({
                       <p className="px-3 py-3 text-xs text-slate-500">
                         Seferler yükleniyor...
                       </p>
+                    ) : uninvoicedTripsQuery.error ? (
+                      <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-red-700">
+                        <span>{uninvoicedTripsQuery.error.message}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void uninvoicedTripsQuery.refetch();
+                          }}
+                          className="shrink-0 font-medium underline hover:text-red-900"
+                        >
+                          Tekrar Dene
+                        </button>
+                      </div>
                     ) : quickMatchingTrips.length === 0 ? (
                       <p className="px-3 py-3 text-xs text-slate-500">
                         &ldquo;{tripQuickQuery.trim()}&rdquo; ile eşleşen
@@ -597,6 +783,9 @@ export function InvoiceFormSheet({
                     ) : (
                       <ul className="divide-y divide-slate-100">
                         {quickMatchingTrips.map((trip) => {
+                          const isAlreadySelected = selectedTripIdSet.has(
+                            trip.id,
+                          );
                           const customerName =
                             trip.customerName ??
                             customerMap.get(trip.customerId)?.name ??
@@ -605,20 +794,32 @@ export function InvoiceFormSheet({
                             <li key={trip.id}>
                               <button
                                 type="button"
+                                disabled={isAlreadySelected}
                                 onClick={() => applySelectedTrip(trip)}
-                                className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors duration-150 hover:bg-slate-50"
+                                className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors duration-150 hover:bg-slate-50 disabled:cursor-default disabled:bg-slate-50/70 disabled:opacity-65"
                               >
                                 <div className="min-w-0">
-                                  <p className="font-mono text-xs font-semibold text-slate-900">
-                                    {trip.tripNo}
-                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="font-mono text-xs font-semibold text-slate-900">
+                                      {trip.tripNo}
+                                    </p>
+                                    {isAlreadySelected && (
+                                      <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                        Bağlı
+                                      </span>
+                                    )}
+                                  </div>
                                   <p className="truncate text-xs text-slate-500">
-                                    {customerName} · {trip.origin} →{' '}
-                                    {trip.destination}
+                                    {customerName}
+                                    {trip.origin || trip.destination
+                                      ? ` · ${trip.origin} → ${trip.destination}`
+                                      : ''}
                                   </p>
                                 </div>
                                 <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-800">
-                                  {formatTry(getTripBaseAmount(trip))}
+                                  {trip.baseAmount !== null
+                                    ? formatTry(trip.baseAmount)
+                                    : 'Mevcut'}
                                 </span>
                               </button>
                             </li>
@@ -630,35 +831,61 @@ export function InvoiceFormSheet({
                 )}
 
                 {values.tripIds.length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {values.tripIds.map((tripId) => {
-                      const matched = selectedTrips.find(
-                        (item) => item.id === tripId,
-                      );
-                      return (
-                        <span
-                          key={tripId}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
-                        >
-                          <span className="font-mono">
-                            {matched ? matched.tripNo : tripId.slice(-6)}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap gap-2">
+                      {values.tripIds.map((tripId) => {
+                        const matched = tripMap.get(tripId);
+                        const label = matched ? matched.tripNo : tripId.slice(-6);
+                        return (
+                          <span
+                            key={tripId}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                          >
+                            <span className="font-mono">{label}</span>
+                            {matched && matched.baseAmount !== null && (
+                              <span className="text-slate-500 tabular-nums">
+                                ({formatTry(matched.baseAmount)})
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTrip(tripId)}
+                              aria-label={`${label} sefer bağlantısını kaldır`}
+                              className="rounded p-0.5 text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
                           </span>
-                          {matched && (
-                            <span className="text-slate-500 tabular-nums">
-                              ({formatTry(getTripBaseAmount(matched))})
-                            </span>
-                          )}
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="tabular-nums">
+                        {values.tripIds.length} sefer bağlı
+                        {tripFreightSummary.allKnown
+                          ? ` · Toplam navlun: ${formatTry(tripFreightSummary.knownSum)}`
+                          : tripFreightSummary.knownCount > 0
+                            ? ` · Yeni eklenen ${tripFreightSummary.knownCount} sefer navlunu: ${formatTry(tripFreightSummary.knownSum)}`
+                            : ''}
+                      </span>
+                      {tripFreightSummary.allKnown &&
+                        values.baseAmount !== tripFreightSummary.knownSum && (
                           <button
                             type="button"
-                            onClick={() => handleRemoveTrip(tripId)}
-                            aria-label="Sefer bağlantısını kaldır"
-                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            onClick={() => {
+                              setIsBaseAmountManual(false);
+                              setValues((prev) => ({
+                                ...prev,
+                                baseAmount: tripFreightSummary.knownSum,
+                              }));
+                            }}
+                            className="font-medium text-slate-900 underline underline-offset-2 transition-colors duration-150 hover:text-slate-700"
                           >
-                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            Toplamı Matraha Uygula
                           </button>
-                        </span>
-                      );
-                    })}
+                        )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -780,9 +1007,10 @@ export function InvoiceFormSheet({
                 <TurkishNumberInput
                   label="Matrah (KDV Hariç Tutar)"
                   value={values.baseAmount}
-                  onChange={(next) =>
-                    setValues((prev) => ({ ...prev, baseAmount: next }))
-                  }
+                  onChange={(next) => {
+                    setIsBaseAmountManual(true);
+                    setValues((prev) => ({ ...prev, baseAmount: next }));
+                  }}
                   prefix="₺"
                   decimals={2}
                   min={0}
@@ -947,10 +1175,14 @@ export function InvoiceFormSheet({
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setActivePicker(null);
         }}
-        title="Tamamlanmış Sefer Seç"
-        description="Faturasız tamamlanmış seferleri sefer no veya son 6 hane ile arayın."
+        title="Tamamlanmış Sefer Ekle"
+        description={
+          values.customerId
+            ? 'Seçili müşteriye ait faturasız tamamlanmış seferleri seçerek faturaya ekleyin.'
+            : 'Faturasız tamamlanmış seferleri sefer no veya son 6 hane ile arayın.'
+        }
         options={tripOptions}
-        selectedValue={values.tripIds[0] ?? null}
+        selectedValue={null}
         onSelect={(option) => {
           const trip = tripMap.get(option.value);
           if (trip) {
@@ -962,7 +1194,11 @@ export function InvoiceFormSheet({
           return trip ? matchesTripQuery(trip, normalizedQuery) : false;
         }}
         searchPlaceholder="Sefer no, son 6 hane, plaka veya müşteri ara..."
-        emptyText="Faturasız tamamlanmış sefer bulunamadı"
+        emptyText={
+          values.customerId
+            ? 'Bu müşteriye ait faturasız tamamlanmış sefer bulunamadı'
+            : 'Faturasız tamamlanmış sefer bulunamadı'
+        }
         isLoading={uninvoicedTripsQuery.isLoading}
         error={uninvoicedTripsQuery.error?.message ?? null}
         onRetry={() => {

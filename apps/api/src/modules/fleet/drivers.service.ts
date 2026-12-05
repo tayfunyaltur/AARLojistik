@@ -455,9 +455,6 @@ export class DriversService {
       await tx.expense.deleteMany({
         where: { trip: { is: { driverId: id } } },
       });
-      await tx.invoice.deleteMany({
-        where: { trip: { is: { driverId: id } } },
-      });
       await tx.trip.deleteMany({
         where: { driverId: id },
       });

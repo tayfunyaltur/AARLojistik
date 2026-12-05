@@ -239,6 +239,7 @@ model Trip {
   vatRate            Int        @default(20) @map("vat_rate") @db.SmallInt
   withholdMode       String     @default("NONE") @map("withhold_mode") @db.VarChar(10)
   status             TripStatus @default(WAITING)
+  invoiceId          String?    @map("invoice_id") @db.Uuid
   createdById        String?    @map("created_by_id") @db.Uuid
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -248,7 +249,7 @@ model Trip {
   vehicle   Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   driver    Driver?   @relation(fields: [driverId], references: [id], onDelete: Cascade)
   createdBy User?     @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  invoice   Invoice?
+  invoice   Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   expenses  Expense[]
 
   @@index([tripDate])
@@ -257,6 +258,7 @@ model Trip {
   @@index([vehicleId])
   @@index([driverId])
   @@index([status])
+  @@index([invoiceId])
   @@index([createdById])
   @@map("trips")
 }
@@ -267,7 +269,6 @@ model Invoice {
   invoiceNo          String             @map("invoice_no") @db.VarChar(60)
   normalizedNo       String             @unique @map("normalized_no") @db.VarChar(60)
   customerId         String             @map("customer_id") @db.Uuid
-  tripId             String?            @unique @map("trip_id") @db.Uuid
   baseAmount         Decimal            @map("base_amount") @db.Decimal(14, 2)
   vatRate            Int                @default(20) @map("vat_rate") @db.SmallInt
   withholdMode       String             @default("NONE") @map("withhold_mode") @db.VarChar(10)
@@ -277,7 +278,7 @@ model Invoice {
   updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   customer  Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trips     Trip[]
   createdBy User?    @relation("InvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([invoiceDate])

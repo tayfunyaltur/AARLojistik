@@ -81,7 +81,7 @@ const createInvoiceBodySchema = z.object({
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
   tripId: z.preprocess(emptyToNull, z.string().trim().nullable().optional()),
   tripQuery: z.preprocess(emptyToNull, z.string().trim().nullable().optional()),
-  tripIds: z.array(z.string().trim()).optional(),
+  tripIds: z.array(z.string().trim()).nullable().optional(),
   baseAmount: z.coerce.number().nonnegative('Matrah tutarı negatif olamaz'),
   vatRate: z.preprocess(emptyToUndefined, vatRateSchema.optional()),
   withholdMode: withholdModeSchema.optional(),
