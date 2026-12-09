@@ -48,6 +48,7 @@ export interface InvoiceFormSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   invoice?: InvoiceRecord | null;
+  initialTrip?: TripRecord | null;
   onSuccess?: (saved: InvoiceRecord) => void;
 }
 
@@ -192,7 +193,25 @@ function extractInvoiceLinkedTrips(
   return [];
 }
 
-function createInitialValues(invoice?: InvoiceRecord | null): InvoiceFormValues {
+function createInitialValues(
+  invoice?: InvoiceRecord | null,
+  initialTrip?: TripRecord | null,
+): InvoiceFormValues {
+  if (!invoice && initialTrip) {
+    return {
+      invoiceNo: '',
+      invoiceDate: getTodayDateString(),
+      dueDate: '',
+      customerId: initialTrip.customerId,
+      tripIds: [initialTrip.id],
+      baseAmount: getTripBaseAmount(initialTrip),
+      vatRate: initialTrip.vatRate,
+      withholdMode: initialTrip.withholdMode,
+      paymentStatus: InvoicePaymentStatus.UNPAID,
+      notes: '',
+    };
+  }
+
   if (!invoice) {
     return {
       invoiceNo: '',
@@ -226,6 +245,7 @@ export function InvoiceFormSheet({
   open,
   onOpenChange,
   invoice = null,
+  initialTrip = null,
   onSuccess,
 }: InvoiceFormSheetProps) {
   const isEditing = Boolean(invoice);
@@ -239,7 +259,7 @@ export function InvoiceFormSheet({
   const notesInputId = useId();
 
   const [values, setValues] = useState<InvoiceFormValues>(() =>
-    createInitialValues(invoice),
+    createInitialValues(invoice, initialTrip),
   );
   const [isBaseAmountManual, setIsBaseAmountManual] = useState<boolean>(() =>
     Boolean(invoice),
@@ -266,13 +286,13 @@ export function InvoiceFormSheet({
       return;
     }
 
-    setValues(createInitialValues(invoice));
+    setValues(createInitialValues(invoice, initialTrip));
     setIsBaseAmountManual(Boolean(invoice));
     setTripQuickQuery('');
     setValidationError(null);
     createInvoice.reset();
     updateInvoice.reset();
-  }, [open, invoice]);
+  }, [open, invoice, initialTrip]);
 
   useEffect(() => {
     if (!open) {
@@ -305,6 +325,26 @@ export function InvoiceFormSheet({
     }
     return map;
   }, [customers]);
+
+  useEffect(() => {
+    if (!open || invoice || !initialTrip || values.dueDate) {
+      return;
+    }
+    const paymentTermDays =
+      customerMap.get(initialTrip.customerId)?.paymentTermDays ?? 0;
+    if (paymentTermDays <= 0) {
+      return;
+    }
+    setValues((prev) => {
+      if (prev.dueDate) {
+        return prev;
+      }
+      return {
+        ...prev,
+        dueDate: addDays(prev.invoiceDate, paymentTermDays),
+      };
+    });
+  }, [open, invoice, initialTrip, values.dueDate, customerMap]);
 
   const { selectableTrips, tripMap } = useMemo(() => {
     const map = new Map<string, SelectableTrip>();
@@ -347,11 +387,30 @@ export function InvoiceFormSheet({
       }
     }
 
+    if (initialTrip && !map.has(initialTrip.id)) {
+      map.set(initialTrip.id, {
+        id: initialTrip.id,
+        tripNo: initialTrip.tripNo,
+        customerId: initialTrip.customerId,
+        customerName:
+          initialTrip.customerName ??
+          customerMap.get(initialTrip.customerId)?.name,
+        origin: initialTrip.origin || initialTrip.fromLocation || '',
+        destination: initialTrip.destination || initialTrip.toLocation || '',
+        plateSnapshot: initialTrip.plateSnapshot,
+        waybillNo: initialTrip.waybillNo,
+        baseAmount: getTripBaseAmount(initialTrip),
+        vatRate: initialTrip.vatRate,
+        withholdMode: initialTrip.withholdMode,
+        isAlreadyLinked: false,
+      });
+    }
+
     return {
       selectableTrips: Array.from(map.values()),
       tripMap: map,
     };
-  }, [uninvoicedTrips, invoice, customerMap]);
+  }, [uninvoicedTrips, invoice, initialTrip, customerMap]);
 
   const selectedCustomer = values.customerId
     ? customerMap.get(values.customerId) ?? null
@@ -664,7 +723,10 @@ export function InvoiceFormSheet({
   const formError = validationError ?? mutationError;
 
   const customerLabel =
-    selectedCustomer?.name ?? invoice?.customerName ?? 'Müşteri seçin';
+    selectedCustomer?.name ??
+    invoice?.customerName ??
+    initialTrip?.customerName ??
+    'Müşteri seçin';
 
   return createPortal(
     <>
