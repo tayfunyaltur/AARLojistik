@@ -13,12 +13,12 @@ import {
 import { clsx } from 'clsx';
 import {
   INVOICE_PAYMENT_STATUS_LABELS,
-  InvoicePaymentStatus,
   norm,
+  type InvoicePaymentStatus,
 } from '@aar/shared-domain';
 import {
   useInvoices,
-  useUpdateInvoice,
+  useLinkTripToInvoice,
   type InvoiceRecord,
 } from '../../hooks/use-invoices';
 import type { TripRecord } from '../../hooks/use-trips';
@@ -124,11 +124,14 @@ export function TripInvoiceLinkSheet({
   const [linkingInvoiceId, setLinkingInvoiceId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
 
-  const invoicesQuery = useInvoices({
-    customerId: trip?.customerId,
-    limit: 200,
-  });
-  const updateInvoice = useUpdateInvoice();
+  const invoicesQuery = useInvoices(
+    {
+      customerId: trip?.customerId,
+      limit: 200,
+    },
+    { enabled: open && Boolean(trip?.customerId) },
+  );
+  const linkTripToInvoice = useLinkTripToInvoice();
 
   useEffect(() => {
     if (!open) {
@@ -141,7 +144,7 @@ export function TripInvoiceLinkSheet({
     setSearchQuery('');
     setLinkingInvoiceId(null);
     setLinkError(null);
-    updateInvoice.reset();
+    linkTripToInvoice.reset();
   }, [open, trip?.id]);
 
   useEffect(() => {
@@ -191,7 +194,7 @@ export function TripInvoiceLinkSheet({
       : trip.freightAmount;
 
   const isLinkingAny = linkingInvoiceId !== null;
-  const activeError = linkError ?? updateInvoice.error?.message ?? null;
+  const activeError = linkError ?? linkTripToInvoice.error?.message ?? null;
 
   const handleCreateNew = () => {
     onOpenChange(false);
@@ -203,12 +206,10 @@ export function TripInvoiceLinkSheet({
     setLinkingInvoiceId(invoice.id);
 
     try {
-      const nextTripIds = Array.from(
-        new Set([...resolveExistingTripIds(invoice), trip.id]),
-      );
-      const updated = await updateInvoice.mutateAsync({
-        id: invoice.id,
-        data: { tripIds: nextTripIds },
+      const updated = await linkTripToInvoice.mutateAsync({
+        invoiceId: invoice.id,
+        existingTripIds: resolveExistingTripIds(invoice),
+        tripId: trip.id,
       });
       onLinked?.(updated);
       onOpenChange(false);
