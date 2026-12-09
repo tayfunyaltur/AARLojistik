@@ -63,6 +63,12 @@ export interface UpdateInvoiceStatusVariables {
   paymentStatus: InvoicePaymentStatus;
 }
 
+export interface LinkTripToInvoiceVariables {
+  invoiceId: string;
+  existingTripIds: string[];
+  tripId: string;
+}
+
 type InvoicesResponsePayload =
   | InvoiceRecord[]
   | { items: InvoiceRecord[] }
@@ -126,9 +132,13 @@ async function invalidateInvoiceDependents(
   ]);
 }
 
-export function useInvoices(filters?: InvoiceFilters): UseQueryResult<InvoiceRecord[], ApiError> {
+export function useInvoices(
+  filters?: InvoiceFilters,
+  options?: { enabled?: boolean },
+): UseQueryResult<InvoiceRecord[], ApiError> {
   return useQuery<InvoiceRecord[], ApiError>({
     queryKey: invoiceKeys.list(filters),
+    enabled: options?.enabled ?? true,
     queryFn: async ({ signal }) => {
       try {
         const response = await apiClient.get<InvoicesResponsePayload>('/invoices', {
@@ -214,6 +224,31 @@ export function useDeleteInvoice(): UseMutationResult<void, ApiError, string> {
     mutationFn: async (id) => {
       try {
         await apiClient.delete(`/invoices/${id}`);
+      } catch (error: unknown) {
+        throw normalizeApiError(error);
+      }
+    },
+    onSuccess: async () => {
+      await invalidateInvoiceDependents(queryClient);
+    },
+  });
+}
+
+export function useLinkTripToInvoice(): UseMutationResult<
+  InvoiceRecord,
+  ApiError,
+  LinkTripToInvoiceVariables
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation<InvoiceRecord, ApiError, LinkTripToInvoiceVariables>({
+    mutationFn: async ({ invoiceId, existingTripIds, tripId }) => {
+      const tripIds = Array.from(new Set([...existingTripIds, tripId]));
+      try {
+        const response = await apiClient.patch<InvoiceRecord>(`/invoices/${invoiceId}`, {
+          tripIds,
+        });
+        return response.data;
       } catch (error: unknown) {
         throw normalizeApiError(error);
       }

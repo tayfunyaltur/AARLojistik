@@ -4,6 +4,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Receipt,
   Search,
   Trash2,
   X,
@@ -27,7 +28,9 @@ import {
   type TripFilters,
   type TripRecord,
 } from '../../hooks/use-trips';
+import { InvoiceFormSheet } from '../invoices/InvoiceFormSheet';
 import { TripFormSheet } from './TripFormSheet';
+import { TripInvoiceLinkSheet } from './TripInvoiceLinkSheet';
 
 type InvoicedFilter = 'all' | 'invoiced' | 'uninvoiced';
 
@@ -89,6 +92,20 @@ function resolveTripFinancials(trip: TripRecord) {
   });
 }
 
+function canRelateInvoice(trip: TripRecord): boolean {
+  return !trip.invoiceId && trip.status === TripStatus.COMPLETED;
+}
+
+function getRelateInvoiceTooltip(trip: TripRecord): string {
+  if (trip.invoiceId) {
+    return 'Bu sefer zaten bir faturaya bağlı';
+  }
+  if (trip.status !== TripStatus.COMPLETED) {
+    return 'Yalnızca tamamlanmış seferler faturaya bağlanabilir';
+  }
+  return 'Fatura bağla veya yeni fatura oluştur';
+}
+
 export function TripsPage() {
   const searchInputId = useId();
   const statusSelectId = useId();
@@ -104,6 +121,9 @@ export function TripsPage() {
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<TripRecord | null>(null);
+  const [linkingTrip, setLinkingTrip] = useState<TripRecord | null>(null);
+  const [creatingInvoiceForTrip, setCreatingInvoiceForTrip] =
+    useState<TripRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const queryFilters = useMemo<TripFilters>(
@@ -353,6 +373,16 @@ export function TripsPage() {
 
   const actions = useMemo<ReadonlyArray<AdaptiveRowAction<TripRecord>>>(
     () => [
+      {
+        id: 'relate-invoice',
+        label: 'Fatura Bağla',
+        icon: <Receipt className="h-4 w-4" aria-hidden="true" />,
+        disabled: (trip) => !canRelateInvoice(trip),
+        onClick: (trip) => {
+          setActionError(null);
+          setLinkingTrip(trip);
+        },
+      },
       {
         id: 'edit',
         label: 'Düzenle',
@@ -674,9 +704,22 @@ export function TripsPage() {
               </dl>
 
               <div
-                className="no-print mt-3 flex items-center justify-end gap-2 border-t border-slate-100 pt-3"
+                className="no-print mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3"
                 onClick={(event) => event.stopPropagation()}
               >
+                <button
+                  type="button"
+                  disabled={!canRelateInvoice(trip)}
+                  title={getRelateInvoiceTooltip(trip)}
+                  onClick={() => {
+                    setActionError(null);
+                    setLinkingTrip(trip);
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fatura Bağla
+                </button>
                 <button
                   type="button"
                   onClick={() => openEditForm(trip)}
@@ -706,6 +749,36 @@ export function TripsPage() {
         open={isFormOpen}
         onOpenChange={setIsFormOpen}
         trip={editingTrip}
+      />
+
+      <TripInvoiceLinkSheet
+        open={Boolean(linkingTrip)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setLinkingTrip(null);
+          }
+        }}
+        trip={linkingTrip}
+        customerName={
+          linkingTrip
+            ? (linkingTrip.customerName ??
+              customerNameById.get(linkingTrip.customerId))
+            : undefined
+        }
+        onCreateNewInvoice={(trip) => {
+          setLinkingTrip(null);
+          setCreatingInvoiceForTrip(trip);
+        }}
+      />
+
+      <InvoiceFormSheet
+        open={Boolean(creatingInvoiceForTrip)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCreatingInvoiceForTrip(null);
+          }
+        }}
+        initialTrip={creatingInvoiceForTrip}
       />
     </div>
   );
