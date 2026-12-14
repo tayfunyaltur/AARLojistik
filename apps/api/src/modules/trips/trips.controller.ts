@@ -102,6 +102,11 @@ const createTripBodySchema = z.object({
   freightAmount: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
   vatRate: z.preprocess(emptyToUndefined, vatRateSchema.optional()),
   withholdMode: withholdModeSchema.optional(),
+  driverBonus: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
+  fuelAmount: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
+  fuelCustomerId: z.preprocess(emptyToNull, z.string().uuid().nullable().optional()),
+  fuelInvoiced: z.boolean().optional(),
+  fuelDocNo: z.preprocess(emptyToNull, z.string().trim().max(60).nullable().optional()),
   status: tripStatusSchema.optional(),
   notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
