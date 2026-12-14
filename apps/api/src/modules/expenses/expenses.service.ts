@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import {
+  ExpenseAutoSourceType as PrismaExpenseAutoSourceType,
   ExpenseCategory as PrismaExpenseCategory,
   ExpenseDocType as PrismaExpenseDocType,
   ExpenseType as PrismaExpenseType,
@@ -15,7 +17,7 @@ import {
   type ExpenseQueryDto,
   type UpdateExpenseDto,
 } from '@aar/shared-domain';
-import { PrismaService } from '../../prisma/prisma.service';
+import type { PrismaService } from '../../prisma/prisma.service';
 
 export type CreateExpenseInput = Omit<CreateExpenseDto, 'type' | 'category'> & {
   type: CreateExpenseDto['type'] | PrismaExpenseType;
@@ -67,7 +69,11 @@ type ExpenseWithRelations = Prisma.ExpenseGetPayload<{
 }>;
 
 export interface ExpenseResponse
-  extends Omit<ExpenseWithRelations, 'amount' | 'vatAmount'> {
+  extends Omit<
+    ExpenseWithRelations,
+    'amount' | 'vatAmount' | 'autoSourceType'
+  > {
+  autoSourceType: PrismaExpenseAutoSourceType | null;
   amount: number;
   vatAmount: number;
   netExpense: number;
@@ -156,9 +162,12 @@ function parseDateOnly(value: string): Date {
   );
 }
 
-@Injectable()
 export class ExpensesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly prisma: PrismaService;
+
+  constructor(prisma: PrismaService) {
+    this.prisma = prisma;
+  }
 
   async findAll(
     query: ExpenseQueryInput = {},
@@ -491,9 +500,17 @@ export class ExpensesService {
 
     return {
       ...record,
+      autoSourceType: record.autoSourceType ?? null,
       amount: Number(record.amount),
       vatAmount: Number(record.vatAmount),
       netExpense,
     };
   }
+}
+
+Injectable()(ExpensesService);
+if (typeof require === 'function') {
+  const { PrismaService: PrismaServiceToken } =
+    require('../../prisma/prisma.service') as typeof import('../../prisma/prisma.service');
+  Inject(PrismaServiceToken)(ExpensesService, undefined, 0);
 }
