@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  CustomerPaymentMethod,
+  ExpenseAutoSourceType,
+  ExpenseCategory,
+  ExpenseDocType,
+  ExpenseType,
   PaymentStatusLabel,
   TripStatus,
 } from '@aar/database';
@@ -28,6 +33,12 @@ interface TripRecordFixture {
   vatRate: number;
   withholdMode: string;
   status: TripStatus;
+  driverBonus: number | null;
+  fuelAmount: number | null;
+  fuelCustomerId: string | null;
+  fuelCustomer: { id: string; name: string } | null;
+  fuelInvoiced: boolean;
+  fuelDocNo: string | null;
   invoiceId: string | null;
   createdById: string | null;
   createdAt: Date;
@@ -58,7 +69,14 @@ interface TripsTxMock {
   driver: { findUnique: ReturnType<typeof mock.fn> };
   tripSequence: { update: ReturnType<typeof mock.fn> };
   invoice: { deleteMany: ReturnType<typeof mock.fn> };
-  expense: { deleteMany: ReturnType<typeof mock.fn> };
+  expense: {
+    upsert: ReturnType<typeof mock.fn>;
+    deleteMany: ReturnType<typeof mock.fn>;
+  };
+  customerPayment: {
+    upsert: ReturnType<typeof mock.fn>;
+    deleteMany: ReturnType<typeof mock.fn>;
+  };
   trip: {
     create: ReturnType<typeof mock.fn>;
     findUnique: ReturnType<typeof mock.fn>;
@@ -90,6 +108,12 @@ function makeTripRecord(
     vatRate: 20,
     withholdMode: WithholdMode.AUTO,
     status: TripStatus.COMPLETED,
+    driverBonus: null,
+    fuelAmount: null,
+    fuelCustomerId: null,
+    fuelCustomer: null,
+    fuelInvoiced: true,
+    fuelDocNo: null,
     invoiceId: overrides.invoice?.id ?? null,
     createdById: 'user-ops',
     createdAt: now,
@@ -118,7 +142,14 @@ function createTripsHarness() {
     driver: { findUnique: mock.fn() },
     tripSequence: { update: mock.fn() },
     invoice: { deleteMany: mock.fn() },
-    expense: { deleteMany: mock.fn() },
+    expense: {
+      upsert: mock.fn(),
+      deleteMany: mock.fn(),
+    },
+    customerPayment: {
+      upsert: mock.fn(),
+      deleteMany: mock.fn(),
+    },
     trip: {
       create: mock.fn(),
       findUnique: mock.fn(),
@@ -490,5 +521,648 @@ describe('TripsService locked (invoiced) trip protection', () => {
     assert.equal(uninvoicedTrip.cargoDescription, null);
     assert.equal(uninvoicedTrip.invoiceId, null);
     assert.equal(uninvoicedTrip.isInvoiced, false);
+  });
+});
+
+interface StoredExpense {
+  id: string;
+  expenseDate: Date;
+  type: ExpenseType;
+  category: ExpenseCategory;
+  docType: ExpenseDocType;
+  vatAmount: number;
+  amount: number;
+  vehicleId: string | null;
+  plateRef: string | null;
+  tripId: string | null;
+  autoSourceType: ExpenseAutoSourceType | null;
+  firmName: string | null;
+  invoiceNo: string | null;
+  description: string | null;
+  createdById: string | null;
+}
+
+interface StoredCustomerPayment {
+  id: string;
+  customerId: string;
+  paymentDate: Date;
+  amount: number;
+  paymentMethod: CustomerPaymentMethod;
+  tripId: string | null;
+  linkedExpenseId: string | null;
+  note: string | null;
+  createdById: string | null;
+}
+
+interface ExpenseUpsertArgs {
+  where: {
+    tripId_autoSourceType: {
+      tripId: string;
+      autoSourceType: ExpenseAutoSourceType;
+    };
+  };
+  update: Partial<StoredExpense>;
+  create: Omit<
+    StoredExpense,
+    'id' | 'firmName' | 'invoiceNo' | 'description'
+  > & {
+    firmName?: string | null;
+    invoiceNo?: string | null;
+    description?: string | null;
+  };
+}
+
+interface ExpenseDeleteManyArgs {
+  where: {
+    tripId?: string;
+    autoSourceType?:
+      | ExpenseAutoSourceType
+      | { in: ExpenseAutoSourceType[] };
+  };
+}
+
+interface PaymentUpsertArgs {
+  where: { tripId: string };
+  update: Partial<StoredCustomerPayment>;
+  create: Omit<StoredCustomerPayment, 'id'>;
+}
+
+interface PaymentDeleteManyArgs {
+  where: { tripId?: string };
+}
+
+function createAutoRecordsHarness() {
+  const { service, txMock, prismaMock } = createTripsHarness();
+  const customers = new Map<string, { id: string; name: string }>([
+    ['cust-dorteller', { id: 'cust-dorteller', name: 'Dörteller' }],
+    ['cust-anadolu', { id: 'cust-anadolu', name: 'Anadolu Lojistik' }],
+  ]);
+  const vehicles = new Map<string, { id: string; plate: string }>([
+    ['veh-34abc123', { id: 'veh-34abc123', plate: '34 ABC 123' }],
+  ]);
+  const drivers = new Map<string, { id: string; name: string }>([
+    ['drv-mehmet', { id: 'drv-mehmet', name: 'Mehmet Yılmaz' }],
+  ]);
+
+  const trips = new Map<string, TripRecordFixture>();
+  const expenses: StoredExpense[] = [];
+  const payments: StoredCustomerPayment[] = [];
+  const deleteLog: string[] = [];
+  let expenseSeq = 0;
+  let paymentSeq = 0;
+  let tripSeq = 0;
+
+  txMock.customer.findUnique.mock.mockImplementation(
+    async (args: { where: { id: string } }) =>
+      customers.get(args.where.id) ?? null,
+  );
+  txMock.vehicle.findUnique.mock.mockImplementation(
+    async (args: { where: { id: string } }) =>
+      vehicles.get(args.where.id) ?? null,
+  );
+  txMock.driver.findUnique.mock.mockImplementation(
+    async (args: { where: { id: string } }) =>
+      drivers.get(args.where.id) ?? null,
+  );
+
+  txMock.trip.create.mock.mockImplementation(
+    async (args: { data: Partial<TripRecordFixture> }) => {
+      const id = `trip-${++tripSeq}`;
+      const customerId = args.data.customerId ?? 'cust-dorteller';
+      const customer = customers.get(customerId) ?? {
+        id: customerId,
+        name: 'Bilinmeyen Müşteri',
+      };
+      const fuelCustomerId = args.data.fuelCustomerId ?? null;
+      const fuelCustomer = fuelCustomerId
+        ? (customers.get(fuelCustomerId) ?? null)
+        : null;
+      const vehicleId = args.data.vehicleId ?? null;
+      const vehicle = vehicleId ? (vehicles.get(vehicleId) ?? null) : null;
+      const driverId = args.data.driverId ?? null;
+      const driver = driverId ? (drivers.get(driverId) ?? null) : null;
+
+      const record = makeTripRecord({
+        id,
+        tripNo: args.data.tripNo ?? `NK-2026-00000${tripSeq}`,
+        tripDate: args.data.tripDate ?? new Date('2026-03-15T00:00:00.000+03:00'),
+        fromLocation: args.data.fromLocation ?? 'İstanbul',
+        toLocation: args.data.toLocation ?? 'Ankara',
+        customerId,
+        customer,
+        routeId: args.data.routeId ?? null,
+        route: null,
+        vehicleId,
+        plateSnapshot: args.data.plateSnapshot ?? null,
+        vehicle,
+        driverId,
+        driverNameSnapshot: args.data.driverNameSnapshot ?? null,
+        driver,
+        freightAmount: args.data.freightAmount ?? 15000,
+        vatRate: args.data.vatRate ?? 20,
+        withholdMode: args.data.withholdMode ?? WithholdMode.AUTO,
+        status: args.data.status ?? TripStatus.WAITING,
+        driverBonus: args.data.driverBonus ?? null,
+        fuelAmount: args.data.fuelAmount ?? null,
+        fuelCustomerId,
+        fuelCustomer,
+        fuelInvoiced: args.data.fuelInvoiced ?? true,
+        fuelDocNo: args.data.fuelDocNo ?? null,
+        createdById: args.data.createdById ?? null,
+        invoice: null,
+      });
+
+      trips.set(id, record);
+      return record;
+    },
+  );
+
+  txMock.trip.findUnique.mock.mockImplementation(
+    async (args: { where: { id: string } }) => trips.get(args.where.id) ?? null,
+  );
+
+  txMock.trip.update.mock.mockImplementation(
+    async (args: { where: { id: string }; data: Partial<TripRecordFixture> }) => {
+      const existing = trips.get(args.where.id);
+      if (!existing) {
+        throw new Error(`Trip not found in harness: ${args.where.id}`);
+      }
+      const nextFuelCustomerId =
+        args.data.fuelCustomerId !== undefined
+          ? args.data.fuelCustomerId
+          : existing.fuelCustomerId;
+      const nextFuelCustomer = nextFuelCustomerId
+        ? (customers.get(nextFuelCustomerId) ?? null)
+        : null;
+      const updated: TripRecordFixture = {
+        ...existing,
+        ...args.data,
+        fuelCustomerId: nextFuelCustomerId,
+        fuelCustomer: nextFuelCustomer,
+      };
+      trips.set(args.where.id, updated);
+      return updated;
+    },
+  );
+
+  txMock.trip.delete.mock.mockImplementation(
+    async (args: { where: { id: string } }) => {
+      deleteLog.push('trip.delete');
+      const existing = trips.get(args.where.id);
+      trips.delete(args.where.id);
+      return existing ?? { id: args.where.id };
+    },
+  );
+
+  txMock.expense.upsert.mock.mockImplementation(async (args: ExpenseUpsertArgs) => {
+    const { tripId, autoSourceType } = args.where.tripId_autoSourceType;
+    const existing = expenses.find(
+      (item) =>
+        item.tripId === tripId && item.autoSourceType === autoSourceType,
+    );
+    if (existing) {
+      Object.assign(existing, args.update);
+      return existing;
+    }
+    const created: StoredExpense = {
+      id: `exp-${++expenseSeq}`,
+      ...args.create,
+      firmName: args.create.firmName ?? null,
+      invoiceNo: args.create.invoiceNo ?? null,
+      description: args.create.description ?? null,
+    };
+    expenses.push(created);
+    return created;
+  });
+
+  txMock.expense.deleteMany.mock.mockImplementation(
+    async (args: ExpenseDeleteManyArgs) => {
+      deleteLog.push('expense.deleteMany');
+      let removed = 0;
+      for (let i = expenses.length - 1; i >= 0; i -= 1) {
+        const item = expenses[i];
+        if (!item) continue;
+        if (args.where.tripId && item.tripId !== args.where.tripId) {
+          continue;
+        }
+        if (args.where.autoSourceType !== undefined) {
+          if (typeof args.where.autoSourceType === 'string') {
+            if (item.autoSourceType !== args.where.autoSourceType) continue;
+          } else if (
+            item.autoSourceType === null ||
+            !args.where.autoSourceType.in.includes(item.autoSourceType)
+          ) {
+            continue;
+          }
+        }
+        expenses.splice(i, 1);
+        removed += 1;
+      }
+      return { count: removed };
+    },
+  );
+
+  txMock.customerPayment.upsert.mock.mockImplementation(
+    async (args: PaymentUpsertArgs) => {
+      const existing = payments.find(
+        (item) => item.tripId === args.where.tripId,
+      );
+      if (existing) {
+        Object.assign(existing, args.update);
+        return existing;
+      }
+      const created: StoredCustomerPayment = {
+        id: `pay-${++paymentSeq}`,
+        ...args.create,
+      };
+      payments.push(created);
+      return created;
+    },
+  );
+
+  txMock.customerPayment.deleteMany.mock.mockImplementation(
+    async (args: PaymentDeleteManyArgs) => {
+      deleteLog.push('customerPayment.deleteMany');
+      let removed = 0;
+      for (let i = payments.length - 1; i >= 0; i -= 1) {
+        const item = payments[i];
+        if (!item) continue;
+        if (args.where.tripId && item.tripId !== args.where.tripId) {
+          continue;
+        }
+        payments.splice(i, 1);
+        removed += 1;
+      }
+      return { count: removed };
+    },
+  );
+
+  return { service, txMock, prismaMock, expenses, payments, trips, deleteLog };
+}
+
+describe('TripsService automated trip expenses and fuel-offset lifecycle', () => {
+  it('creates an uninvoiced SOFOR_GIDERI auto-expense linked to tripId and vehicle plate when driverBonus is 1700', async () => {
+    const { service, expenses, payments } = createAutoRecordsHarness();
+
+    const created = await service.create(
+      {
+        tripDate: '2026-03-15',
+        customerId: 'cust-dorteller',
+        vehicleId: 'veh-34abc123',
+        driverId: 'drv-mehmet',
+        fromLocation: 'İstanbul',
+        toLocation: 'Ankara',
+        freightAmount: 18000,
+        driverBonus: 1700,
+      },
+      'user-ops',
+    );
+
+    assert.equal(created.driverBonus, 1700);
+    assert.equal(expenses.length, 1);
+    assert.equal(payments.length, 0);
+
+    const bonusExpense = expenses[0]!;
+    assert.equal(bonusExpense.type, ExpenseType.EXPENSE);
+    assert.equal(bonusExpense.category, ExpenseCategory.SOFOR_GIDERI);
+    assert.equal(bonusExpense.docType, ExpenseDocType.UNINVOICED);
+    assert.equal(bonusExpense.amount, 1700);
+    assert.equal(bonusExpense.vatAmount, 0);
+    assert.equal(
+      bonusExpense.autoSourceType,
+      ExpenseAutoSourceType.TRIP_DRIVER_BONUS,
+    );
+    assert.equal(bonusExpense.tripId, created.id);
+    assert.equal(bonusExpense.vehicleId, 'veh-34abc123');
+    assert.equal(bonusExpense.plateRef, '34 ABC 123');
+    assert.equal(bonusExpense.createdById, 'user-ops');
+    assert.deepEqual(
+      bonusExpense.expenseDate,
+      new Date('2026-03-15T00:00:00.000Z'),
+    );
+  });
+
+  it('atomically creates an invoiced YAKIT expense with inclusive VAT and a FUEL_OFFSET CustomerPayment for Dörteller', async () => {
+    const { service, txMock, prismaMock, expenses, payments } =
+      createAutoRecordsHarness();
+
+    const created = await service.create(
+      {
+        tripDate: '2026-03-15',
+        customerId: 'cust-dorteller',
+        vehicleId: 'veh-34abc123',
+        driverId: 'drv-mehmet',
+        fromLocation: 'Kocaeli',
+        toLocation: 'İzmir',
+        freightAmount: 24000,
+        fuelAmount: 10000,
+        fuelInvoiced: true,
+        fuelCustomerId: 'cust-dorteller',
+        fuelDocNo: '#0811',
+      },
+      'user-ops',
+    );
+
+    assert.equal(prismaMock.$transaction.mock.callCount(), 1);
+    assert.equal(txMock.customer.findUnique.mock.callCount(), 1);
+    assert.equal(created.fuelAmount, 10000);
+    assert.equal(created.fuelInvoiced, true);
+    assert.equal(created.fuelCustomerId, 'cust-dorteller');
+    assert.equal(created.fuelDocNo, '#0811');
+
+    assert.equal(expenses.length, 1);
+    const fuelExpense = expenses[0]!;
+    assert.equal(fuelExpense.type, ExpenseType.EXPENSE);
+    assert.equal(fuelExpense.category, ExpenseCategory.YAKIT);
+    assert.equal(fuelExpense.docType, ExpenseDocType.INVOICED);
+    assert.equal(fuelExpense.amount, 10000);
+    assert.equal(fuelExpense.vatAmount, 1666.67);
+    assert.equal(fuelExpense.autoSourceType, ExpenseAutoSourceType.TRIP_FUEL);
+    assert.equal(fuelExpense.firmName, 'Dörteller');
+    assert.equal(fuelExpense.invoiceNo, '#0811');
+    assert.equal(fuelExpense.tripId, created.id);
+    assert.equal(fuelExpense.vehicleId, 'veh-34abc123');
+    assert.equal(fuelExpense.plateRef, '34 ABC 123');
+
+    assert.equal(payments.length, 1);
+    const fuelPayment = payments[0]!;
+    assert.equal(fuelPayment.paymentMethod, CustomerPaymentMethod.FUEL_OFFSET);
+    assert.equal(fuelPayment.customerId, 'cust-dorteller');
+    assert.equal(fuelPayment.amount, 10000);
+    assert.equal(fuelPayment.tripId, created.id);
+    assert.equal(fuelPayment.linkedExpenseId, fuelExpense.id);
+    assert.equal(
+      fuelPayment.note,
+      `${created.tripNo} nolu sefer yakıt mahsubu (#0811)`,
+    );
+  });
+
+  it('creates an uninvoiced YAKIT expense with zero VAT and no CustomerPayment when fuelInvoiced is false and fuelCustomerId is null', async () => {
+    const { service, txMock, expenses, payments } = createAutoRecordsHarness();
+
+    const created = await service.create({
+      tripDate: '2026-03-18',
+      customerId: 'cust-dorteller',
+      vehicleId: 'veh-34abc123',
+      fromLocation: 'Bursa',
+      toLocation: 'Eskişehir',
+      freightAmount: 14000,
+      fuelAmount: 5000,
+      fuelInvoiced: false,
+      fuelCustomerId: null,
+    });
+
+    assert.equal(expenses.length, 1);
+    const fuelExpense = expenses[0]!;
+    assert.equal(fuelExpense.category, ExpenseCategory.YAKIT);
+    assert.equal(fuelExpense.docType, ExpenseDocType.UNINVOICED);
+    assert.equal(fuelExpense.amount, 5000);
+    assert.equal(fuelExpense.vatAmount, 0);
+    assert.equal(fuelExpense.autoSourceType, ExpenseAutoSourceType.TRIP_FUEL);
+    assert.equal(fuelExpense.firmName, null);
+    assert.equal(fuelExpense.invoiceNo, null);
+    assert.equal(fuelExpense.tripId, created.id);
+
+    assert.equal(payments.length, 0);
+    assert.equal(txMock.customerPayment.upsert.mock.callCount(), 0);
+  });
+
+  it('updates driverBonus and fuel records in place without duplicates, moves CustomerPayment on fuelCustomerId change, and deletes on reset to 0', async () => {
+    const { service, expenses, payments } = createAutoRecordsHarness();
+
+    const created = await service.create(
+      {
+        tripDate: '2026-03-20',
+        customerId: 'cust-dorteller',
+        vehicleId: 'veh-34abc123',
+        fromLocation: 'İstanbul',
+        toLocation: 'Konya',
+        freightAmount: 22000,
+        driverBonus: 1700,
+        fuelAmount: 10000,
+        fuelInvoiced: true,
+        fuelCustomerId: 'cust-dorteller',
+        fuelDocNo: '#0811',
+      },
+      'user-ops',
+    );
+
+    assert.equal(expenses.length, 2);
+    assert.equal(payments.length, 1);
+    const initialBonusId = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_DRIVER_BONUS,
+    )!.id;
+    const initialFuelId = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_FUEL,
+    )!.id;
+    const initialPaymentId = payments[0]!.id;
+
+    await service.update(created.id, {
+      driverBonus: 2250,
+      fuelAmount: 12000,
+      fuelCustomerId: 'cust-anadolu',
+      fuelDocNo: '#0912',
+    });
+
+    assert.equal(expenses.length, 2);
+    assert.equal(payments.length, 1);
+
+    const updatedBonus = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_DRIVER_BONUS,
+    )!;
+    assert.equal(updatedBonus.id, initialBonusId);
+    assert.equal(updatedBonus.amount, 2250);
+
+    const updatedFuel = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_FUEL,
+    )!;
+    assert.equal(updatedFuel.id, initialFuelId);
+    assert.equal(updatedFuel.amount, 12000);
+    assert.equal(updatedFuel.vatAmount, 2000);
+    assert.equal(updatedFuel.firmName, 'Anadolu Lojistik');
+    assert.equal(updatedFuel.invoiceNo, '#0912');
+
+    const movedPayment = payments[0]!;
+    assert.equal(movedPayment.id, initialPaymentId);
+    assert.equal(movedPayment.customerId, 'cust-anadolu');
+    assert.equal(movedPayment.amount, 12000);
+    assert.equal(movedPayment.linkedExpenseId, initialFuelId);
+
+    await service.update(created.id, { driverBonus: 0 });
+    assert.equal(expenses.length, 1);
+    assert.equal(
+      expenses[0]!.autoSourceType,
+      ExpenseAutoSourceType.TRIP_FUEL,
+    );
+    assert.equal(payments.length, 1);
+
+    await service.update(created.id, {
+      fuelInvoiced: false,
+      fuelCustomerId: null,
+    });
+    assert.equal(expenses.length, 1);
+    assert.equal(expenses[0]!.id, initialFuelId);
+    assert.equal(expenses[0]!.docType, ExpenseDocType.UNINVOICED);
+    assert.equal(expenses[0]!.vatAmount, 0);
+    assert.equal(expenses[0]!.firmName, null);
+    assert.equal(payments.length, 0);
+
+    await service.update(created.id, { fuelAmount: 0 });
+    assert.equal(expenses.length, 0);
+    assert.equal(payments.length, 0);
+  });
+
+  it('deletes auto-generated expenses and fuel-offset CustomerPayment when status becomes CANCELLED while keeping manual expenses', async () => {
+    const { service, expenses, payments } = createAutoRecordsHarness();
+
+    const created = await service.create({
+      tripDate: '2026-03-22',
+      customerId: 'cust-dorteller',
+      vehicleId: 'veh-34abc123',
+      fromLocation: 'Ankara',
+      toLocation: 'Adana',
+      freightAmount: 19500,
+      driverBonus: 1700,
+      fuelAmount: 10000,
+      fuelInvoiced: true,
+      fuelCustomerId: 'cust-dorteller',
+      fuelDocNo: '#0811',
+    });
+
+    expenses.push({
+      id: 'exp-manual-1',
+      expenseDate: new Date('2026-03-22T00:00:00.000Z'),
+      type: ExpenseType.EXPENSE,
+      category: ExpenseCategory.OGS_HGS,
+      docType: ExpenseDocType.UNINVOICED,
+      vatAmount: 0,
+      amount: 450,
+      vehicleId: 'veh-34abc123',
+      plateRef: '34 ABC 123',
+      tripId: created.id,
+      autoSourceType: null,
+      firmName: null,
+      invoiceNo: null,
+      description: 'Otoyol geçiş ücreti',
+      createdById: 'user-ops',
+    });
+
+    assert.equal(expenses.length, 3);
+    assert.equal(payments.length, 1);
+
+    await service.updateStatus(created.id, { status: TripStatus.CANCELLED });
+
+    assert.equal(payments.length, 0);
+    assert.equal(expenses.length, 1);
+    assert.equal(expenses[0]!.id, 'exp-manual-1');
+    assert.equal(expenses[0]!.autoSourceType, null);
+  });
+
+  it('deletes all linked auto-generated expenses and fuel-offset CustomerPayment in transaction order when removing a trip', async () => {
+    const { service, expenses, payments, deleteLog } =
+      createAutoRecordsHarness();
+
+    const created = await service.create({
+      tripDate: '2026-03-25',
+      customerId: 'cust-dorteller',
+      vehicleId: 'veh-34abc123',
+      fromLocation: 'İzmir',
+      toLocation: 'Antalya',
+      freightAmount: 21000,
+      driverBonus: 1700,
+      fuelAmount: 10000,
+      fuelInvoiced: true,
+      fuelCustomerId: 'cust-dorteller',
+      fuelDocNo: '#0811',
+    });
+
+    assert.equal(expenses.length, 2);
+    assert.equal(payments.length, 1);
+
+    deleteLog.length = 0;
+
+    const removed = await service.remove(created.id);
+
+    assert.deepEqual(removed, { deleted: true, id: created.id });
+    assert.deepEqual(deleteLog, [
+      'customerPayment.deleteMany',
+      'expense.deleteMany',
+      'trip.delete',
+    ]);
+    assert.equal(payments.length, 0);
+    assert.equal(expenses.length, 0);
+  });
+
+  it('rejects negative driverBonus, negative fuelAmount, and unknown fuelCustomerId with 400', async () => {
+    const { service, prismaMock, expenses, payments } =
+      createAutoRecordsHarness();
+
+    await assert.rejects(
+      () =>
+        service.create({
+          tripDate: '2026-03-26',
+          customerId: 'cust-dorteller',
+          fromLocation: 'İstanbul',
+          toLocation: 'Ankara',
+          freightAmount: 15000,
+          driverBonus: -100,
+        }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
+
+    await assert.rejects(
+      () =>
+        service.create({
+          tripDate: '2026-03-26',
+          customerId: 'cust-dorteller',
+          fromLocation: 'İstanbul',
+          toLocation: 'Ankara',
+          freightAmount: 15000,
+          fuelAmount: -50,
+        }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
+
+    assert.equal(prismaMock.$transaction.mock.callCount(), 0);
+
+    await assert.rejects(
+      () =>
+        service.create({
+          tripDate: '2026-03-26',
+          customerId: 'cust-dorteller',
+          fromLocation: 'İstanbul',
+          toLocation: 'Ankara',
+          freightAmount: 15000,
+          fuelAmount: 5000,
+          fuelCustomerId: 'cust-missing',
+        }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
+
+    assert.equal(expenses.length, 0);
+    assert.equal(payments.length, 0);
+
+    const validTrip = await service.create({
+      tripDate: '2026-03-26',
+      customerId: 'cust-dorteller',
+      fromLocation: 'İstanbul',
+      toLocation: 'Ankara',
+      freightAmount: 15000,
+    });
+
+    await assert.rejects(
+      () => service.update(validTrip.id, { driverBonus: -1 }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
+
+    await assert.rejects(
+      () => service.update(validTrip.id, { fuelCustomerId: 'cust-missing' }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
   });
 });

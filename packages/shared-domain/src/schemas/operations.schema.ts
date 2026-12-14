@@ -86,6 +86,10 @@ export const createTripSchema = z.object({
   vatRate: vatRateSchema.default(20),
   withholdMode: z.enum(WITHHOLD_MODES).default(WithholdMode.AUTO),
   driverBonus: z.number().min(0).nullable().optional(),
+  fuelAmount: z.number().min(0).nullable().optional(),
+  fuelCustomerId: z.string().uuid().nullable().optional(),
+  fuelInvoiced: z.boolean().optional(),
+  fuelDocNo: z.string().trim().max(60).nullable().optional(),
   status: z.enum(TRIP_STATUSES).default(TripStatus.PLANNED),
   notes: z.string().trim().max(1000).nullable().optional(),
 });
