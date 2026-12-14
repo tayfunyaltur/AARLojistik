@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
+  CUSTOMER_PAYMENT_METHOD_LABELS,
+  type CustomerPaymentMethod,
+} from '@aar/shared-domain';
+import {
   AdaptiveDataView,
   type AdaptiveColumn,
 } from '../../components/responsive/AdaptiveDataView';
@@ -60,6 +64,18 @@ function getDefaultDateRange(): { dateFrom: string; dateTo: string } {
     dateFrom: toIsoDate(firstDay),
     dateTo: toIsoDate(now),
   };
+}
+
+function getPaymentMethod(entry: CustomerStatementEntry): CustomerPaymentMethod | null {
+  if ('paymentMethod' in entry) {
+    const method = (
+      entry as CustomerStatementEntry & { paymentMethod?: CustomerPaymentMethod | null }
+    ).paymentMethod;
+    if (method === 'FUEL_OFFSET' || method === 'STANDARD') {
+      return method;
+    }
+  }
+  return null;
 }
 
 const ENTRY_TYPE_META: Record<
@@ -267,16 +283,26 @@ export function CustomerStatementPage() {
         key: 'description',
         header: 'Açıklama',
         isPrimary: true,
-        render: (entry) => (
-          <div className="min-w-0">
-            <p className="truncate font-medium text-slate-900">{entry.description}</p>
-            {(entry.documentNo || entry.vehiclePlate) && (
-              <p className="text-xs text-slate-500">
-                {[entry.documentNo, entry.vehiclePlate].filter(Boolean).join(' · ')}
-              </p>
-            )}
-          </div>
-        ),
+        render: (entry) => {
+          const isFuelOffset = getPaymentMethod(entry) === 'FUEL_OFFSET';
+          return (
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="truncate font-medium text-slate-900">{entry.description}</p>
+                {isFuelOffset && (
+                  <span className="inline-flex shrink-0 items-center rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
+                    {CUSTOMER_PAYMENT_METHOD_LABELS.FUEL_OFFSET}
+                  </span>
+                )}
+              </div>
+              {(entry.documentNo || entry.vehiclePlate) && (
+                <p className="text-xs text-slate-500">
+                  {[entry.documentNo, entry.vehiclePlate].filter(Boolean).join(' · ')}
+                </p>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'debit',
