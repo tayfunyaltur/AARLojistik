@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import {
   Building2,
   ChevronRight,
+  Fuel,
   Lock,
   MapPin,
   Route as RouteIcon,
@@ -72,8 +73,29 @@ interface TripFormValues {
   vatRate: VatRate;
   withholdMode: WithholdMode;
   driverBonus: number | null;
+  fuelAmount: number | null;
+  fuelCustomerId: string;
+  fuelInvoiced: boolean;
+  fuelDocNo: string;
   status: TripStatus;
   notes: string;
+}
+
+const FUEL_VAT_RATE = 20;
+
+function calculateFuelInclusiveVat(
+  grossAmount: number,
+  vatRate: number = FUEL_VAT_RATE,
+): { baseAmount: number; vatAmount: number; grossAmount: number } {
+  const gross = Math.round((grossAmount + Number.EPSILON) * 100) / 100;
+  if (vatRate <= 0 || gross <= 0) {
+    return { baseAmount: gross, vatAmount: 0, grossAmount: gross };
+  }
+  const baseAmount =
+    Math.round((((gross * 100) / (100 + vatRate)) + Number.EPSILON) * 100) /
+    100;
+  const vatAmount = Math.round((gross - baseAmount + Number.EPSILON) * 100) / 100;
+  return { baseAmount, vatAmount, grossAmount: gross };
 }
 
 function getTodayDateString(): string {
@@ -130,6 +152,10 @@ function createInitialValues(trip?: TripRecord | null): TripFormValues {
       vatRate: 20,
       withholdMode: WithholdMode.AUTO,
       driverBonus: null,
+      fuelAmount: null,
+      fuelCustomerId: '',
+      fuelInvoiced: true,
+      fuelDocNo: '',
       status: TripStatus.PLANNED,
       notes: '',
     };
@@ -152,6 +178,10 @@ function createInitialValues(trip?: TripRecord | null): TripFormValues {
     vatRate: trip.vatRate,
     withholdMode: trip.withholdMode,
     driverBonus: trip.driverBonus ?? null,
+    fuelAmount: trip.fuelAmount ?? null,
+    fuelCustomerId: trip.fuelCustomerId ?? '',
+    fuelInvoiced: trip.fuelInvoiced ?? true,
+    fuelDocNo: trip.fuelDocNo ?? '',
     status: normalizeTripStatus(trip.status),
     notes: trip.notes ?? '',
   };
@@ -174,10 +204,16 @@ export function TripFormSheet({
   const destinationInputId = useId();
   const waybillInputId = useId();
   const cargoInputId = useId();
+  const fuelCustomerSelectId = useId();
+  const fuelInvoicedInputId = useId();
+  const fuelDocNoInputId = useId();
   const notesInputId = useId();
 
   const [values, setValues] = useState<TripFormValues>(() =>
     createInitialValues(trip),
+  );
+  const [hasCustomFuelCustomer, setHasCustomFuelCustomer] = useState(() =>
+    Boolean(trip),
   );
   const [activePicker, setActivePicker] = useState<ActivePicker>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -201,6 +237,7 @@ export function TripFormSheet({
     }
 
     setValues(createInitialValues(trip));
+    setHasCustomFuelCustomer(Boolean(trip));
     setValidationError(null);
     createTrip.reset();
     updateTrip.reset();
@@ -347,6 +384,17 @@ export function TripFormSheet({
     ],
   );
 
+  const fuelAmountValue = values.fuelAmount ?? 0;
+  const fuelVatSummary = useMemo(() => {
+    if (fuelAmountValue <= 0) {
+      return null;
+    }
+    return calculateFuelInclusiveVat(
+      fuelAmountValue,
+      values.fuelInvoiced ? FUEL_VAT_RATE : 0,
+    );
+  }, [fuelAmountValue, values.fuelInvoiced]);
+
   const handleSelectCustomer = (option: SearchableSheetOption) => {
     if (isLocked) {
       return;
@@ -358,6 +406,10 @@ export function TripFormSheet({
       routeId: '',
       vatRate: customer?.defaultVatRate ?? prev.vatRate,
       withholdMode: customer?.defaultWithholdMode ?? prev.withholdMode,
+      fuelCustomerId:
+        !isEditing && !hasCustomFuelCustomer
+          ? option.value
+          : prev.fuelCustomerId,
     }));
     setValidationError(null);
   };
@@ -451,6 +503,13 @@ export function TripFormSheet({
       return;
     }
 
+    const fuelAmount = values.fuelAmount;
+    const fuelCustomerId =
+      (fuelAmount ?? 0) > 0 && values.fuelCustomerId
+        ? values.fuelCustomerId
+        : null;
+    const fuelDocNo = values.fuelDocNo.trim() || null;
+
     try {
       let saved: TripRecord;
 
@@ -474,6 +533,10 @@ export function TripFormSheet({
                 freightAmount: values.freightAmount,
                 vatRate: values.vatRate,
                 withholdMode: values.withholdMode,
+                fuelAmount,
+                fuelCustomerId,
+                fuelInvoiced: values.fuelInvoiced,
+                fuelDocNo,
                 status: values.status,
               }
             : {}),
@@ -500,6 +563,10 @@ export function TripFormSheet({
           vatRate: values.vatRate,
           withholdMode: values.withholdMode,
           driverBonus: values.driverBonus,
+          fuelAmount,
+          fuelCustomerId,
+          fuelInvoiced: values.fuelInvoiced,
+          fuelDocNo,
           status: values.status,
           notes: values.notes.trim() || null,
         };
@@ -599,7 +666,8 @@ export function TripFormSheet({
                   />
                   <p>
                     Bu sefer faturalandırıldığı için kilitlidir. Müşteri, navlun
-                    tutarları, KDV, tevkifat ve durum alanları değiştirilemez.
+                    tutarları, KDV, tevkifat, yakıt mahsubu ve durum alanları
+                    değiştirilemez.
                   </p>
                 </div>
               )}
@@ -1058,6 +1126,165 @@ export function TripFormSheet({
                   min={0}
                   placeholder="0,00"
                 />
+              </div>
+
+              <div className="space-y-3.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <Fuel
+                      className="h-3.5 w-3.5 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    Sefer Yakıt / Cari Mahsup
+                  </span>
+                  {isLocked && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      Fatura kilidi aktif
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <TurkishNumberInput
+                    label="Yakıt Tutarı (₺)"
+                    value={values.fuelAmount}
+                    onChange={(next) =>
+                      setValues((prev) => ({ ...prev, fuelAmount: next }))
+                    }
+                    prefix="₺"
+                    decimals={2}
+                    min={0}
+                    disabled={isLocked}
+                    placeholder="0,00"
+                  />
+
+                  <div>
+                    <label
+                      htmlFor={fuelCustomerSelectId}
+                      className="mb-1.5 block text-sm font-medium text-slate-700"
+                    >
+                      Yakıt Alınan Cari
+                    </label>
+                    <select
+                      id={fuelCustomerSelectId}
+                      disabled={isLocked}
+                      value={values.fuelCustomerId}
+                      onChange={(event) => {
+                        setHasCustomFuelCustomer(true);
+                        setValues((prev) => ({
+                          ...prev,
+                          fuelCustomerId: event.target.value,
+                        }));
+                      }}
+                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                    >
+                      <option value="">Cari Düşme Yok / Sadece Masraf</option>
+                      {trip?.fuelCustomer &&
+                        !customers.some(
+                          (item) => item.id === trip.fuelCustomer?.id,
+                        ) && (
+                          <option value={trip.fuelCustomer.id}>
+                            {trip.fuelCustomer.name}
+                          </option>
+                        )}
+                      {customers.map((customer) => (
+                        <option key={customer.id} value={customer.id}>
+                          {customer.name}
+                        </option>
+                      ))}
+                    </select>
+                    {customersQuery.isLoading && customers.length === 0 && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Cari listesi yükleniyor...
+                      </p>
+                    )}
+                    {customersQuery.error && (
+                      <p className="mt-1 text-xs text-red-600">
+                        Cariler yüklenemedi.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void customersQuery.refetch();
+                          }}
+                          className="font-medium underline underline-offset-2 hover:text-red-700"
+                        >
+                          Tekrar dene
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                  <div>
+                    <label
+                      htmlFor={fuelDocNoInputId}
+                      className="mb-1.5 block text-sm font-medium text-slate-700"
+                    >
+                      Fiş / Belge No
+                    </label>
+                    <input
+                      id={fuelDocNoInputId}
+                      type="text"
+                      maxLength={60}
+                      disabled={isLocked}
+                      placeholder="Örn. #0811"
+                      value={values.fuelDocNo}
+                      onChange={(event) =>
+                        setValues((prev) => ({
+                          ...prev,
+                          fuelDocNo: event.target.value,
+                        }))
+                      }
+                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                    />
+                  </div>
+
+                  <div className="flex min-h-[44px] items-center rounded-md border border-slate-200 bg-white px-3">
+                    <label
+                      htmlFor={fuelInvoicedInputId}
+                      className={clsx(
+                        'flex w-full select-none items-center gap-2.5 text-sm font-medium text-slate-700',
+                        isLocked
+                          ? 'cursor-not-allowed opacity-60'
+                          : 'cursor-pointer',
+                      )}
+                    >
+                      <input
+                        id={fuelInvoicedInputId}
+                        type="checkbox"
+                        disabled={isLocked}
+                        checked={values.fuelInvoiced}
+                        onChange={(event) =>
+                          setValues((prev) => ({
+                            ...prev,
+                            fuelInvoiced: event.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-2 focus:ring-slate-900/20 disabled:cursor-not-allowed"
+                      />
+                      <span>Faturalı (%20 KDV)</span>
+                    </label>
+                  </div>
+                </div>
+
+                {fuelVatSummary && (
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                    <span>
+                      Net Tutar:{' '}
+                      <strong className="font-semibold tabular-nums text-slate-900">
+                        {formatTry(fuelVatSummary.baseAmount)}
+                      </strong>
+                    </span>
+                    <span>
+                      İndirilebilir KDV:{' '}
+                      <strong className="font-semibold tabular-nums text-slate-900">
+                        {formatTry(fuelVatSummary.vatAmount)}
+                      </strong>
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>
