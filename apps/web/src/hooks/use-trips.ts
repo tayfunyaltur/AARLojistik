@@ -10,6 +10,7 @@ import type {
   TripQueryDto,
   TripStatus,
   UpdateTripDto,
+  UpdateTripStatusDto,
   VatRate,
   WithholdMode,
 } from '@aar/shared-domain';
@@ -43,6 +44,11 @@ export interface TripRecord {
   withholdAmount?: number;
   netCollectible?: number;
   driverBonus?: number | null;
+  fuelAmount?: number | null;
+  fuelCustomerId?: string | null;
+  fuelCustomer?: { id: string; name: string } | null;
+  fuelInvoiced?: boolean;
+  fuelDocNo?: string | null;
   status: TripStatus;
   invoiceId?: string | null;
   invoice?: { id: string; invoiceNo?: string } | null;
@@ -56,6 +62,11 @@ export type TripFilters = Partial<TripQueryDto>;
 export interface UpdateTripVariables {
   id: string;
   data: UpdateTripDto;
+}
+
+export interface UpdateTripStatusVariables extends UpdateTripStatusDto {
+  id: string;
+  notes?: string | null;
 }
 
 type TripsResponsePayload =
@@ -168,6 +179,31 @@ export function useUpdateTrip(): UseMutationResult<TripRecord, ApiError, UpdateT
     mutationFn: async ({ id, data }) => {
       try {
         const response = await apiClient.patch<TripRecord>(`/trips/${id}`, data);
+        return response.data;
+      } catch (error: unknown) {
+        throw normalizeApiError(error);
+      }
+    },
+    onSuccess: async () => {
+      await invalidateTripDependents(queryClient);
+    },
+  });
+}
+
+export function useUpdateTripStatus(): UseMutationResult<
+  TripRecord,
+  ApiError,
+  UpdateTripStatusVariables
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation<TripRecord, ApiError, UpdateTripStatusVariables>({
+    mutationFn: async ({ id, status, notes }) => {
+      try {
+        const response = await apiClient.patch<TripRecord>(
+          `/trips/${id}/status`,
+          notes !== undefined ? { status, notes } : { status },
+        );
         return response.data;
       } catch (error: unknown) {
         throw normalizeApiError(error);
