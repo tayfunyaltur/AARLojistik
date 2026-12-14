@@ -157,6 +157,40 @@ export const EXPENSE_DOC_TYPE_LABELS: Record<ExpenseDocType, string> = {
   UNSPECIFIED: 'Belirsiz',
 };
 
+export const ExpenseAutoSourceType = {
+  TRIP_DRIVER_BONUS: 'TRIP_DRIVER_BONUS',
+  TRIP_FUEL: 'TRIP_FUEL',
+} as const;
+export type ExpenseAutoSourceType =
+  (typeof ExpenseAutoSourceType)[keyof typeof ExpenseAutoSourceType];
+
+export const EXPENSE_AUTO_SOURCE_TYPES = [
+  ExpenseAutoSourceType.TRIP_DRIVER_BONUS,
+  ExpenseAutoSourceType.TRIP_FUEL,
+] as const;
+
+export const EXPENSE_AUTO_SOURCE_LABELS: Record<ExpenseAutoSourceType, string> = {
+  TRIP_DRIVER_BONUS: 'Sefer Primi',
+  TRIP_FUEL: 'Sefer Yakıtı',
+};
+
+export const CustomerPaymentMethod = {
+  STANDARD: 'STANDARD',
+  FUEL_OFFSET: 'FUEL_OFFSET',
+} as const;
+export type CustomerPaymentMethod =
+  (typeof CustomerPaymentMethod)[keyof typeof CustomerPaymentMethod];
+
+export const CUSTOMER_PAYMENT_METHODS = [
+  CustomerPaymentMethod.STANDARD,
+  CustomerPaymentMethod.FUEL_OFFSET,
+] as const;
+
+export const CUSTOMER_PAYMENT_METHOD_LABELS: Record<CustomerPaymentMethod, string> = {
+  STANDARD: 'Tahsilat',
+  FUEL_OFFSET: 'Yakıt Mahsubu',
+};
+
 export const DriverLedgerType = {
   SALARY_ACCRUAL: 'SALARY_ACCRUAL',
   TRIP_BONUS: 'TRIP_BONUS',
