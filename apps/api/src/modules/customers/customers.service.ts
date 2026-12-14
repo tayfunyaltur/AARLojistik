@@ -1,21 +1,22 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, TripStatus } from '@aar/database';
+import { CustomerPaymentMethod, Prisma, TripStatus } from '@aar/database';
 import {
   calculateCustomerBalance,
   calculateFreightAndVat,
-  CreateCustomerDto,
-  CreateCustomerPaymentDto,
-  CustomerQueryDto,
+  type CreateCustomerDto,
+  type CreateCustomerPaymentDto,
+  type CustomerQueryDto,
   norm,
-  UpdateCustomerDto,
+  type UpdateCustomerDto,
   WithholdMode,
 } from '@aar/shared-domain';
-import { PrismaService } from '../../prisma/prisma.service';
+import type { PrismaService } from '../../prisma/prisma.service';
 
 export type CreateCustomerInput = Pick<CreateCustomerDto, 'name'> &
   Partial<Omit<CreateCustomerDto, 'name'>> & {
@@ -58,6 +59,9 @@ export interface CustomerStatementRow {
   baseAmount?: number;
   vatAmount?: number;
   withholdAmount?: number;
+  paymentMethod?: CustomerPaymentMethod;
+  tripId?: string | null;
+  linkedExpenseId?: string | null;
 }
 
 export interface CustomerStatementResult {
@@ -111,6 +115,9 @@ interface InternalStatementEntry {
   baseAmount?: number;
   vatAmount?: number;
   withholdAmount?: number;
+  paymentMethod?: CustomerPaymentMethod;
+  tripId?: string | null;
+  linkedExpenseId?: string | null;
 }
 
 const ENTRY_TYPE_SORT_ORDER: Record<StatementEntryType, number> = {
@@ -191,9 +198,12 @@ function resolveNote(dto: Partial<CreateCustomerInput>): string | null | undefin
   return undefined;
 }
 
-@Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly prisma: PrismaService;
+
+  constructor(prisma: PrismaService) {
+    this.prisma = prisma;
+  }
 
   async findAll(query?: Partial<CustomerQueryDto>) {
     const where = this.buildSearchWhere(query?.search);
@@ -360,6 +370,7 @@ export class CustomersService {
         customerId,
         paymentDate,
         amount: new Prisma.Decimal(dto.amount.toFixed(2)),
+        paymentMethod: CustomerPaymentMethod.STANDARD,
         note,
         createdById: actorId ?? null,
       },
@@ -571,6 +582,9 @@ export class CustomersService {
           id: true,
           paymentDate: true,
           amount: true,
+          paymentMethod: true,
+          tripId: true,
+          linkedExpenseId: true,
           note: true,
           createdAt: true,
         },
@@ -665,9 +679,16 @@ export class CustomersService {
         date: payment.paymentDate,
         createdAt: payment.createdAt,
         referenceNo: null,
-        description: payment.note?.trim() || 'Tahsilat',
+        description:
+          payment.note?.trim() ||
+          (payment.paymentMethod === CustomerPaymentMethod.FUEL_OFFSET
+            ? 'Yakıt Mahsubu'
+            : 'Tahsilat'),
         debitKurus: 0,
         creditKurus,
+        paymentMethod: payment.paymentMethod,
+        tripId: payment.tripId,
+        linkedExpenseId: payment.linkedExpenseId,
       });
     }
 
@@ -709,6 +730,13 @@ export class CustomersService {
         ...(entry.vatAmount !== undefined ? { vatAmount: entry.vatAmount } : {}),
         ...(entry.withholdAmount !== undefined
           ? { withholdAmount: entry.withholdAmount }
+          : {}),
+        ...(entry.paymentMethod !== undefined
+          ? { paymentMethod: entry.paymentMethod }
+          : {}),
+        ...(entry.tripId !== undefined ? { tripId: entry.tripId } : {}),
+        ...(entry.linkedExpenseId !== undefined
+          ? { linkedExpenseId: entry.linkedExpenseId }
           : {}),
       };
     });
@@ -756,4 +784,11 @@ export class CustomersService {
       ],
     };
   }
+}
+
+Injectable()(CustomersService);
+if (typeof require === 'function') {
+  const { PrismaService: PrismaServiceToken } =
+    require('../../prisma/prisma.service') as typeof import('../../prisma/prisma.service');
+  Inject(PrismaServiceToken)(CustomersService, undefined, 0);
 }
