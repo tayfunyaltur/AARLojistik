@@ -85,7 +85,7 @@ const tripListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-const createTripBodySchema = z.object({
+const baseTripBodySchema = z.object({
   tripDate: dateStringSchema,
   customerId: z.string().min(1, 'Müşteri seçimi zorunludur'),
   routeId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
@@ -104,14 +104,44 @@ const createTripBodySchema = z.object({
   withholdMode: withholdModeSchema.optional(),
   driverBonus: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
   fuelAmount: z.preprocess(emptyToNull, z.coerce.number().nonnegative().nullable().optional()),
-  fuelCustomerId: z.preprocess(emptyToNull, z.string().uuid().nullable().optional()),
+  fuelCustomerId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
+  fuelCariId: z.preprocess(emptyToNull, z.string().min(1).nullable().optional()),
   fuelInvoiced: z.boolean().optional(),
+  fuelIsInvoiced: z.boolean().optional(),
   fuelDocNo: z.preprocess(emptyToNull, z.string().trim().max(60).nullable().optional()),
+  fuelReceiptNo: z.preprocess(emptyToNull, z.string().trim().max(60).nullable().optional()),
   status: tripStatusSchema.optional(),
   notes: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
 });
 
-const updateTripBodySchema = createTripBodySchema.partial();
+function mapTripBodyAliases<
+  T extends {
+    fuelCustomerId?: string | null;
+    fuelCariId?: string | null;
+    fuelInvoiced?: boolean;
+    fuelIsInvoiced?: boolean;
+    fuelDocNo?: string | null;
+    fuelReceiptNo?: string | null;
+  },
+>(data: T): Omit<T, 'fuelCariId' | 'fuelIsInvoiced' | 'fuelReceiptNo'> {
+  const { fuelCariId, fuelIsInvoiced, fuelReceiptNo, ...rest } = data;
+  return {
+    ...rest,
+    ...(rest.fuelCustomerId === undefined && fuelCariId !== undefined
+      ? { fuelCustomerId: fuelCariId }
+      : {}),
+    ...(rest.fuelInvoiced === undefined && fuelIsInvoiced !== undefined
+      ? { fuelInvoiced: fuelIsInvoiced }
+      : {}),
+    ...(rest.fuelDocNo === undefined && fuelReceiptNo !== undefined
+      ? { fuelDocNo: fuelReceiptNo }
+      : {}),
+  };
+}
+
+const createTripBodySchema = baseTripBodySchema.transform(mapTripBodyAliases);
+
+const updateTripBodySchema = baseTripBodySchema.partial().transform(mapTripBodyAliases);
 
 const updateTripStatusBodySchema = z.object({
   status: tripStatusSchema,
