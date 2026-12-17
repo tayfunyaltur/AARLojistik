@@ -11,6 +11,9 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  CARI_TYPES,
+  CUSTOMER_PAYMENT_DIRECTIONS,
+  EXPENSE_PAYMENT_METHODS,
   createCustomerPaymentSchema,
   createCustomerSchema,
   customerQuerySchema,
@@ -43,6 +46,18 @@ const optionalDateStringSchema = z
 const emptyToNull = (val: unknown) =>
   typeof val === 'string' && val.trim() === '' ? null : val;
 
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const optionalCariType = z.preprocess(
+  emptyToUndefined,
+  z.enum(CARI_TYPES).optional(),
+);
+
+const customerListQuerySchema = customerQuerySchema.extend({
+  cariType: optionalCariType,
+});
+
 const optionalNullableString = (max: number) =>
   z.preprocess(emptyToNull, z.string().trim().max(max).nullable().optional());
 
@@ -52,6 +67,7 @@ const optionalNullableEmail = z.preprocess(
 );
 
 const createCustomerBodySchema = createCustomerSchema.extend({
+  cariType: optionalCariType,
   email: optionalNullableEmail,
   phone: optionalNullableString(30),
   taxOffice: optionalNullableString(120),
@@ -62,6 +78,7 @@ const createCustomerBodySchema = createCustomerSchema.extend({
 });
 
 const updateCustomerBodySchema = updateCustomerSchema.extend({
+  cariType: optionalCariType,
   email: optionalNullableEmail,
   phone: optionalNullableString(30),
   taxOffice: optionalNullableString(120),
@@ -81,7 +98,26 @@ const statementQuerySchema = z.object({
 const recordPaymentBodySchema = createCustomerPaymentSchema
   .omit({ customerId: true })
   .extend({
-    note: z.string().trim().max(1000).nullable().optional(),
+    direction: z.preprocess(
+      emptyToUndefined,
+      z.enum(CUSTOMER_PAYMENT_DIRECTIONS).optional(),
+    ),
+    paymentMethod: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum([
+          ...EXPENSE_PAYMENT_METHODS,
+          'BANK_TRANSFER',
+          'CASH',
+          'CHECK',
+          'PROMISSORY_NOTE',
+          'OTHER',
+        ])
+        .optional(),
+    ),
+    referenceNo: optionalNullableString(100),
+    note: optionalNullableString(1000),
+    notes: optionalNullableString(1000),
   });
 
 @ApiTags('customers')
@@ -92,7 +128,7 @@ export class CustomersController {
 
   @Get()
   findAll(
-    @Query(new ZodValidationPipe(customerQuerySchema)) query: CustomerQueryDto,
+    @Query(new ZodValidationPipe(customerListQuerySchema)) query: CustomerQueryDto,
   ): Promise<CustomerWithBalance[]> {
     return this.customersService.listWithBalances(query);
   }

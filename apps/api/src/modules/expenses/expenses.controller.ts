@@ -18,6 +18,8 @@ import {
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_DOC_TYPES,
+  EXPENSE_PAYMENT_METHODS,
+  EXPENSE_PAYMENT_STATUSES,
   EXPENSE_TYPES,
 } from '@aar/shared-domain';
 import { z } from 'zod';
@@ -33,6 +35,7 @@ import {
   type CreateExpenseInput,
   type ExpenseQueryInput,
   type ExpenseResponse,
+  type MarkExpensePaidInput,
   type PaginatedExpensesResponse,
   type UpdateExpenseInput,
 } from './expenses.service';
@@ -59,11 +62,22 @@ const dateStringSchema = z
     message: 'Geçerli bir tarih giriniz',
   });
 
+const emptyToNull = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const expenseListQuerySchema = z.object({
   search: z.string().trim().optional(),
   type: expenseTypeSchema.optional(),
   category: expenseCategorySchema.optional(),
   docType: expenseDocTypeSchema.optional(),
+  paymentStatus: z.preprocess(
+    emptyToUndefined,
+    z.enum(EXPENSE_PAYMENT_STATUSES).optional(),
+  ),
+  cariId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
   vehicleId: z.string().min(1).optional(),
   tripId: z.string().min(1).optional(),
   dateFrom: dateStringSchema.optional(),
@@ -71,12 +85,6 @@ const expenseListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-
-const emptyToNull = (val: unknown) =>
-  typeof val === 'string' && val.trim() === '' ? null : val;
-
-const emptyToUndefined = (val: unknown) =>
-  typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 const createExpenseBodySchema = z.object({
   expenseDate: dateStringSchema,
@@ -96,9 +104,26 @@ const createExpenseBodySchema = z.object({
   invoiceNo: z.preprocess(emptyToNull, z.string().trim().max(80).nullable().optional()),
   documentNo: z.preprocess(emptyToNull, z.string().trim().max(80).nullable().optional()),
   description: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+  paymentStatus: z.preprocess(
+    emptyToUndefined,
+    z.enum(EXPENSE_PAYMENT_STATUSES).optional(),
+  ),
+  paymentMethod: z.preprocess(
+    emptyToNull,
+    z.enum(EXPENSE_PAYMENT_METHODS).nullable().optional(),
+  ),
+  cariId: z.preprocess(emptyToNull, z.string().uuid().nullable().optional()),
+  paidAt: z.preprocess(emptyToNull, dateStringSchema.nullable().optional()),
+  autoCreateSupplierCari: z.boolean().optional(),
 });
 
 const updateExpenseBodySchema = createExpenseBodySchema.partial();
+
+const markExpensePaidBodySchema = z.object({
+  paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS),
+  paidAt: z.preprocess(emptyToNull, dateStringSchema.nullable().optional()),
+  note: z.preprocess(emptyToNull, z.string().trim().max(1000).nullable().optional()),
+});
 
 @ApiTags('Expenses')
 @ApiBearerAuth()
@@ -127,6 +152,16 @@ export class ExpensesController {
     @CurrentUser() user?: AuthenticatedUser,
   ): Promise<ExpenseResponse> {
     return this.expensesService.create(dto, user?.id);
+  }
+
+  @Patch(':id/pay')
+  markAsPaid(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(markExpensePaidBodySchema))
+    body: MarkExpensePaidInput,
+    @CurrentUser() user?: AuthenticatedUser,
+  ): Promise<ExpenseResponse> {
+    return this.expensesService.markAsPaid(id, body, user?.id);
   }
 
   @Patch(':id')
