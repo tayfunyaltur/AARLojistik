@@ -1,9 +1,16 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CustomerPaymentDirection as PrismaCustomerPaymentDirection,
+  CustomerPaymentMethod as PrismaCustomerPaymentMethod,
+  ExpenseCategory as PrismaExpenseCategory,
+  ExpenseDocType as PrismaExpenseDocType,
+  ExpensePaymentStatus as PrismaExpensePaymentStatus,
+  ExpenseType as PrismaExpenseType,
   Prisma,
   TripStatus as PrismaTripStatus,
   type PaymentStatusLabel,
@@ -18,7 +25,7 @@ import {
   type UpdateTripDto,
   type UpdateTripStatusDto,
 } from '@aar/shared-domain';
-import { PrismaService } from '../../prisma/prisma.service';
+import type { PrismaService } from '../../prisma/prisma.service';
 
 export type TripStatusInput = PrismaTripStatus | DomainTripStatus;
 export type WithholdModeInput = WithholdMode | Uppercase<WithholdMode>;
@@ -67,8 +74,14 @@ export type TripQueryInput = Omit<
   limit?: number;
 };
 
+const AUTO_SOURCE_DRIVER_BONUS = 'TRIP_DRIVER_BONUS';
+const AUTO_SOURCE_FUEL = 'TRIP_FUEL';
+
 const TRIP_INCLUDE = {
   customer: {
+    select: { id: true, name: true },
+  },
+  fuelCari: {
     select: { id: true, name: true },
   },
   route: {
@@ -117,6 +130,14 @@ export interface TripResponse {
   vatRate: number;
   withholdMode: WithholdMode;
   status: PrismaTripStatus;
+  driverBonus: number | null;
+  fuelAmount: number | null;
+  fuelCariId: string | null;
+  fuelCariName: string | null;
+  fuelCari: { id: string; name: string } | null;
+  fuelReceiptNo: string | null;
+  fuelIsInvoiced: boolean;
+  notes: string | null;
   createdById: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -191,6 +212,25 @@ function getIstanbulYear(date: Date): number {
   return Number.parseInt(formatted, 10);
 }
 
+function formatIstanbulDate(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Istanbul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function calculateInclusiveVat(grossAmount: number, vatRate: number): number {
+  if (grossAmount <= 0 || vatRate <= 0) {
+    return 0;
+  }
+  return (
+    Math.round(((grossAmount * vatRate) / (100 + vatRate) + Number.EPSILON) * 100) /
+    100
+  );
+}
+
 function normalizeWithholdMode(value?: string | null): WithholdMode {
   const normalized = (value ?? WithholdMode.AUTO).trim().toLowerCase();
   if (
@@ -261,6 +301,14 @@ function enrichTrip(trip: TripWithRelations): TripResponse {
     vatRate: trip.vatRate,
     withholdMode,
     status: trip.status,
+    driverBonus: trip.driverBonus != null ? Number(trip.driverBonus) : null,
+    fuelAmount: trip.fuelAmount != null ? Number(trip.fuelAmount) : null,
+    fuelCariId: trip.fuelCariId ?? null,
+    fuelCariName: trip.fuelCari?.name ?? null,
+    fuelCari: trip.fuelCari ?? null,
+    fuelReceiptNo: trip.fuelReceiptNo ?? null,
+    fuelIsInvoiced: trip.fuelIsInvoiced ?? false,
+    notes: trip.notes ?? null,
     createdById: trip.createdById,
     createdAt: trip.createdAt,
     updatedAt: trip.updatedAt,
@@ -287,9 +335,12 @@ function enrichTrip(trip: TripWithRelations): TripResponse {
   };
 }
 
-@Injectable()
 export class TripsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly prisma: PrismaService;
+
+  constructor(prisma: PrismaService) {
+    this.prisma = prisma;
+  }
 
   async create(
     dto: CreateTripInput,
@@ -397,9 +448,19 @@ export class TripsService {
         withholdMode,
       });
 
+      if (dto.fuelCariId) {
+        const fuelCari = await tx.customer.findUnique({
+          where: { id: dto.fuelCariId },
+          select: { id: true },
+        });
+        if (!fuelCari) {
+          throw new NotFoundException('Yakıt carisi bulunamadı.');
+        }
+      }
+
       const tripNo = await this.allocateTripNo(tx, year);
 
-      return tx.trip.create({
+      const createdTrip = await tx.trip.create({
         data: {
           tripNo,
           tripDate,
@@ -421,10 +482,20 @@ export class TripsService {
           vatRate,
           withholdMode,
           status,
+          driverBonus: dto.driverBonus ?? null,
+          fuelAmount: dto.fuelAmount ?? null,
+          fuelCariId: dto.fuelCariId ?? null,
+          fuelReceiptNo: dto.fuelReceiptNo ?? null,
+          fuelIsInvoiced: dto.fuelIsInvoiced ?? false,
+          notes: dto.notes ?? null,
           createdById: createdById ?? null,
         },
         include: TRIP_INCLUDE,
       });
+
+      await this.syncTripOperationalCosts(tx, createdTrip, createdById);
+
+      return createdTrip;
     });
 
     return enrichTrip(created);
@@ -516,7 +587,11 @@ export class TripsService {
     return enrichTrip(trip);
   }
 
-  async update(id: string, dto: UpdateTripInput): Promise<TripResponse> {
+  async update(
+    id: string,
+    dto: UpdateTripInput,
+    actorId?: string,
+  ): Promise<TripResponse> {
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.trip.findUnique({
         where: { id },
@@ -544,18 +619,15 @@ export class TripsService {
           ? mapTripStatusToPrisma(dto.status)
           : existing.status;
 
+      const existingWeightKg =
+        existing.weightKg !== null ? Number(existing.weightKg) : null;
+      const existingRatePerKg =
+        existing.ratePerKg !== null ? Number(existing.ratePerKg) : null;
+
       const nextWeightKg =
-        dto.weightKg !== undefined
-          ? dto.weightKg
-          : existing.weightKg !== null
-            ? Number(existing.weightKg)
-            : null;
+        dto.weightKg !== undefined ? dto.weightKg : existingWeightKg;
       const nextRatePerKg =
-        dto.ratePerKg !== undefined
-          ? dto.ratePerKg
-          : existing.ratePerKg !== null
-            ? Number(existing.ratePerKg)
-            : null;
+        dto.ratePerKg !== undefined ? dto.ratePerKg : existingRatePerKg;
 
       let nextFreightAmount = Number(existing.freightAmount);
       if (dto.freightAmount !== undefined && dto.freightAmount !== null) {
@@ -579,27 +651,56 @@ export class TripsService {
         }
       }
 
-      if (existing.invoice !== null) {
+      const nextTripDate =
+        dto.tripDate !== undefined
+          ? parseTripDate(dto.tripDate)
+          : existing.tripDate;
+      const tripDateChanged =
+        dto.tripDate !== undefined &&
+        (DATE_ONLY_PATTERN.test(dto.tripDate.trim())
+          ? formatIstanbulDate(nextTripDate) !==
+            formatIstanbulDate(existing.tripDate)
+          : nextTripDate.getTime() !== existing.tripDate.getTime());
+
+      const rawFromLocation = dto.fromLocation ?? dto.origin;
+      const trimmedFromLocation =
+        rawFromLocation !== undefined ? rawFromLocation.trim() : undefined;
+      const rawToLocation = dto.toLocation ?? dto.destination;
+      const trimmedToLocation =
+        rawToLocation !== undefined ? rawToLocation.trim() : undefined;
+
+      const isInvoiced =
+        existing.invoiceId != null || existing.invoice !== null;
+
+      if (isInvoiced) {
         const modifiesLockedField =
           (dto.customerId !== undefined &&
             dto.customerId !== existing.customerId) ||
           nextFreightAmount !== Number(existing.freightAmount) ||
+          (dto.weightKg !== undefined && dto.weightKg !== existingWeightKg) ||
+          (dto.ratePerKg !== undefined && dto.ratePerKg !== existingRatePerKg) ||
           (dto.vatRate !== undefined && dto.vatRate !== existing.vatRate) ||
           (dto.withholdMode !== undefined &&
             nextWithholdMode !== existingWithholdMode) ||
+          tripDateChanged ||
+          (trimmedFromLocation !== undefined &&
+            trimmedFromLocation !== existing.fromLocation) ||
+          (trimmedToLocation !== undefined &&
+            trimmedToLocation !== existing.toLocation) ||
+          (dto.routeId !== undefined && dto.routeId !== existing.routeId) ||
           (dto.status !== undefined && nextStatus !== existing.status);
 
         if (modifiesLockedField) {
           throw new BadRequestException(
-            'Faturalanmış seferde müşteri, navlun tutarı, KDV oranı, tevkifat modu veya durum değiştirilemez.',
+            'Faturalanmış seferde müşteri, tarih, güzergah, navlun tutarı, ağırlık, birim fiyat, KDV oranı, tevkifat modu veya durum değiştirilemez.',
           );
         }
       }
 
       const data: Prisma.TripUncheckedUpdateInput = {};
 
-      if (dto.tripDate !== undefined) {
-        data.tripDate = parseTripDate(dto.tripDate);
+      if (dto.tripDate !== undefined && (!isInvoiced || tripDateChanged)) {
+        data.tripDate = nextTripDate;
       }
 
       if (dto.customerId !== undefined && dto.customerId !== existing.customerId) {
@@ -674,22 +775,18 @@ export class TripsService {
         }
       }
 
-      const fromLocation = dto.fromLocation ?? dto.origin;
-      if (fromLocation !== undefined) {
-        const trimmed = fromLocation.trim();
-        if (!trimmed) {
+      if (trimmedFromLocation !== undefined) {
+        if (!trimmedFromLocation) {
           throw new BadRequestException('Çıkış noktası boş olamaz.');
         }
-        data.fromLocation = trimmed;
+        data.fromLocation = trimmedFromLocation;
       }
 
-      const toLocation = dto.toLocation ?? dto.destination;
-      if (toLocation !== undefined) {
-        const trimmed = toLocation.trim();
-        if (!trimmed) {
+      if (trimmedToLocation !== undefined) {
+        if (!trimmedToLocation) {
           throw new BadRequestException('Varış noktası boş olamaz.');
         }
-        data.toLocation = trimmed;
+        data.toLocation = trimmedToLocation;
       }
 
       if (dto.loadDesc !== undefined) {
@@ -722,11 +819,50 @@ export class TripsService {
         data.status = nextStatus;
       }
 
-      return tx.trip.update({
+      if (dto.driverBonus !== undefined) {
+        data.driverBonus = dto.driverBonus;
+      }
+
+      if (dto.fuelAmount !== undefined) {
+        data.fuelAmount = dto.fuelAmount;
+      }
+
+      if (dto.fuelCariId !== undefined) {
+        if (dto.fuelCariId === null) {
+          data.fuelCariId = null;
+        } else if (dto.fuelCariId !== existing.fuelCariId) {
+          const fuelCari = await tx.customer.findUnique({
+            where: { id: dto.fuelCariId },
+            select: { id: true },
+          });
+          if (!fuelCari) {
+            throw new NotFoundException('Yakıt carisi bulunamadı.');
+          }
+          data.fuelCariId = dto.fuelCariId;
+        }
+      }
+
+      if (dto.fuelReceiptNo !== undefined) {
+        data.fuelReceiptNo = dto.fuelReceiptNo;
+      }
+
+      if (dto.fuelIsInvoiced !== undefined) {
+        data.fuelIsInvoiced = dto.fuelIsInvoiced;
+      }
+
+      if (dto.notes !== undefined) {
+        data.notes = dto.notes;
+      }
+
+      const updatedTrip = await tx.trip.update({
         where: { id },
         data,
         include: TRIP_INCLUDE,
       });
+
+      await this.syncTripOperationalCosts(tx, updatedTrip, actorId);
+
+      return updatedTrip;
     });
 
     return enrichTrip(updated);
@@ -755,6 +891,151 @@ export class TripsService {
 
       return { deleted: true, id };
     });
+  }
+
+  private async syncTripOperationalCosts(
+    tx: Prisma.TransactionClient,
+    trip: TripWithRelations,
+    actorId?: string,
+  ): Promise<void> {
+    const driverBonus = trip.driverBonus != null ? Number(trip.driverBonus) : 0;
+    const fuelAmount = trip.fuelAmount != null ? Number(trip.fuelAmount) : 0;
+    const fuelCariId = trip.fuelCariId ?? null;
+    const fuelIsInvoiced = Boolean(trip.fuelIsInvoiced);
+    const createdById = actorId ?? trip.createdById ?? null;
+
+    if (driverBonus > 0) {
+      const bonusData = {
+        expenseDate: trip.tripDate,
+        type: PrismaExpenseType.EXPENSE,
+        category: PrismaExpenseCategory.SOFOR_GIDERI,
+        docType: PrismaExpenseDocType.UNINVOICED,
+        amount: driverBonus,
+        vatAmount: 0,
+        vehicleId: trip.vehicleId,
+        plateRef: trip.plateSnapshot,
+        paymentStatus: PrismaExpensePaymentStatus.ODENDI,
+        paymentMethod: PrismaCustomerPaymentMethod.NAKIT,
+        paidAt: trip.tripDate,
+        description: `Sefer Sürücü Primi (${trip.tripNo})`,
+      };
+
+      const existingBonus = await tx.expense.findFirst({
+        where: { tripId: trip.id, autoSource: AUTO_SOURCE_DRIVER_BONUS },
+        select: { id: true },
+      });
+
+      if (existingBonus) {
+        await tx.expense.update({
+          where: { id: existingBonus.id },
+          data: bonusData,
+        });
+      } else {
+        await tx.expense.create({
+          data: {
+            ...bonusData,
+            tripId: trip.id,
+            autoSource: AUTO_SOURCE_DRIVER_BONUS,
+            createdById,
+          },
+        });
+      }
+    } else {
+      await tx.expense.deleteMany({
+        where: { tripId: trip.id, autoSource: AUTO_SOURCE_DRIVER_BONUS },
+      });
+    }
+
+    if (fuelAmount > 0) {
+      let fuelCariName = trip.fuelCari?.name ?? null;
+      if (fuelCariId && !fuelCariName) {
+        const fuelCari = await tx.customer.findUnique({
+          where: { id: fuelCariId },
+          select: { id: true, name: true },
+        });
+        if (!fuelCari) {
+          throw new NotFoundException('Yakıt carisi bulunamadı.');
+        }
+        fuelCariName = fuelCari.name;
+      }
+
+      const vatAmount = fuelIsInvoiced
+        ? calculateInclusiveVat(fuelAmount, 20)
+        : 0;
+
+      const fuelData = {
+        expenseDate: trip.tripDate,
+        type: PrismaExpenseType.EXPENSE,
+        category: PrismaExpenseCategory.YAKIT,
+        docType: fuelIsInvoiced
+          ? PrismaExpenseDocType.INVOICED
+          : PrismaExpenseDocType.UNINVOICED,
+        amount: fuelAmount,
+        vatAmount,
+        cariId: fuelCariId,
+        firmName: fuelCariName,
+        invoiceNo: trip.fuelReceiptNo ?? null,
+        vehicleId: trip.vehicleId,
+        plateRef: trip.plateSnapshot,
+        paymentStatus: PrismaExpensePaymentStatus.ODENDI,
+        paymentMethod: fuelCariId
+          ? PrismaCustomerPaymentMethod.CARI_MAHSUP
+          : PrismaCustomerPaymentMethod.NAKIT,
+        paidAt: trip.tripDate,
+        description: `Sefer Yakıt Gideri (${trip.tripNo})`,
+      };
+
+      const existingFuel = await tx.expense.findFirst({
+        where: { tripId: trip.id, autoSource: AUTO_SOURCE_FUEL },
+        select: { id: true },
+      });
+
+      if (existingFuel) {
+        await tx.expense.update({
+          where: { id: existingFuel.id },
+          data: fuelData,
+        });
+      } else {
+        await tx.expense.create({
+          data: {
+            ...fuelData,
+            tripId: trip.id,
+            autoSource: AUTO_SOURCE_FUEL,
+            createdById,
+          },
+        });
+      }
+    } else {
+      await tx.expense.deleteMany({
+        where: { tripId: trip.id, autoSource: AUTO_SOURCE_FUEL },
+      });
+    }
+
+    if (fuelAmount > 0 && fuelCariId) {
+      const offsetData = {
+        customerId: fuelCariId,
+        direction: PrismaCustomerPaymentDirection.INCOMING,
+        paymentMethod: PrismaCustomerPaymentMethod.CARI_MAHSUP,
+        amount: fuelAmount,
+        paymentDate: trip.tripDate,
+        referenceNo: trip.fuelReceiptNo ?? trip.tripNo,
+        note: `Sefer Yakıt Mahsubu (${trip.tripNo})`,
+      };
+
+      await tx.customerPayment.upsert({
+        where: { sourceTripId: trip.id },
+        create: {
+          ...offsetData,
+          sourceTripId: trip.id,
+          createdById,
+        },
+        update: offsetData,
+      });
+    } else {
+      await tx.customerPayment?.deleteMany({
+        where: { sourceTripId: trip.id },
+      });
+    }
   }
 
   private async allocateTripNo(
@@ -787,4 +1068,13 @@ export class TripsService {
 
     return `NK-${year}-${String(nextSeq).padStart(6, '0')}`;
   }
+}
+
+Injectable()(TripsService);
+if (typeof require === 'function') {
+  const { PrismaService: PrismaServiceToken } =
+    require('../../prisma/prisma.service') as {
+      PrismaService: new (...args: never[]) => PrismaService;
+    };
+  Inject(PrismaServiceToken)(TripsService, undefined, 0);
 }
