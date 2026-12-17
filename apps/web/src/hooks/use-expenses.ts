@@ -9,10 +9,14 @@ import {
 } from '@tanstack/react-query';
 import type {
   CreateExpenseDto,
+  CustomerType,
   ExpenseCategory,
   ExpenseDocType,
+  ExpensePaymentMethod,
+  ExpensePaymentStatus,
   ExpenseQueryDto,
   ExpenseType,
+  MarkExpensePaidDto,
   UpdateExpenseDto,
 } from '@aar/shared-domain';
 import {
@@ -38,6 +42,12 @@ export interface ExpenseDriverRef {
   name?: string;
 }
 
+export interface ExpenseCariRef {
+  id: string;
+  name: string;
+  cariType?: CustomerType;
+}
+
 export interface ExpenseRecord {
   id: string;
   expenseDate: string;
@@ -54,17 +64,38 @@ export interface ExpenseRecord {
   amount: number;
   vatAmount: number;
   netAmount?: number;
+  netExpense?: number;
   documentNo?: string | null;
   invoiceNo?: string | null;
   vendorName?: string | null;
   firmName?: string | null;
   description?: string | null;
+  paymentStatus?: ExpensePaymentStatus;
+  paymentMethod?: ExpensePaymentMethod | null;
+  paidAt?: string | null;
+  cariId?: string | null;
+  cari?: ExpenseCariRef | null;
   createdById?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export type Expense = ExpenseRecord;
+
 export type ExpenseFilters = Partial<ExpenseQueryDto>;
+export type ExpenseListParams = ExpenseFilters;
+
+export type CreateExpensePayload = CreateExpenseDto & {
+  firmName?: string | null;
+  invoiceNo?: string | null;
+  plateRef?: string | null;
+};
+
+export type UpdateExpensePayload = UpdateExpenseDto & {
+  firmName?: string | null;
+  invoiceNo?: string | null;
+  plateRef?: string | null;
+};
 
 export interface ExpenseListResponse {
   items: ExpenseRecord[];
@@ -78,8 +109,12 @@ export interface ExpenseListResponse {
 
 export interface UpdateExpenseVariables {
   id: string;
-  payload: UpdateExpenseDto;
+  payload: UpdateExpensePayload;
 }
+
+export type MarkExpensePaidVariables =
+  | ({ id: string } & MarkExpensePaidDto)
+  | { id: string; payload: MarkExpensePaidDto };
 
 interface RawExpenseListEnvelope {
   items?: ExpenseRecord[];
@@ -139,6 +174,17 @@ export const expenseKeys = {
     [...expenseKeys.lists(), filters ?? {}] as const,
 };
 
+async function invalidateExpenseDependents(
+  queryClient: ReturnType<typeof useQueryClient>,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ['customers'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    queryClient.invalidateQueries({ queryKey: ['reports'] }),
+  ]);
+}
+
 export function useExpenses(
   filters?: ExpenseFilters,
   options?: Omit<
@@ -169,11 +215,11 @@ export function useExpenses(
 }
 
 export function useCreateExpense(
-  options?: UseMutationOptions<ExpenseRecord, ApiError, CreateExpenseDto>,
-): UseMutationResult<ExpenseRecord, ApiError, CreateExpenseDto> {
+  options?: UseMutationOptions<ExpenseRecord, ApiError, CreateExpensePayload>,
+): UseMutationResult<ExpenseRecord, ApiError, CreateExpensePayload> {
   const queryClient = useQueryClient();
 
-  return useMutation<ExpenseRecord, ApiError, CreateExpenseDto>({
+  return useMutation<ExpenseRecord, ApiError, CreateExpensePayload>({
     mutationFn: async (payload) => {
       try {
         const response = await apiClient.post<ExpenseRecord>(
@@ -187,10 +233,7 @@ export function useCreateExpense(
     },
     ...options,
     onSuccess: async (data, variables, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
@@ -215,10 +258,7 @@ export function useUpdateExpense(
     },
     ...options,
     onSuccess: async (data, variables, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
@@ -239,11 +279,41 @@ export function useDeleteExpense(
     },
     ...options,
     onSuccess: async (data, id, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, id, onMutateResult, context);
+    },
+  });
+}
+
+export function useMarkExpensePaid(
+  options?: UseMutationOptions<ExpenseRecord, ApiError, MarkExpensePaidVariables>,
+): UseMutationResult<ExpenseRecord, ApiError, MarkExpensePaidVariables> {
+  const queryClient = useQueryClient();
+
+  return useMutation<ExpenseRecord, ApiError, MarkExpensePaidVariables>({
+    mutationFn: async (variables) => {
+      const body: MarkExpensePaidDto =
+        'payload' in variables
+          ? variables.payload
+          : {
+              paymentMethod: variables.paymentMethod,
+              ...(variables.paidAt !== undefined ? { paidAt: variables.paidAt } : {}),
+              ...(variables.note !== undefined ? { note: variables.note } : {}),
+            };
+      try {
+        const response = await apiClient.patch<ExpenseRecord>(
+          `/expenses/${variables.id}/mark-paid`,
+          body,
+        );
+        return response.data;
+      } catch (error: unknown) {
+        throw normalizeApiError(error);
+      }
+    },
+    ...options,
+    onSuccess: async (data, variables, onMutateResult, context) => {
+      await invalidateExpenseDependents(queryClient);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
 }
