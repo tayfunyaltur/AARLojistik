@@ -8,6 +8,8 @@ import {
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  Building2,
+  CheckCircle2,
   Loader2,
   Navigation,
   Pencil,
@@ -20,14 +22,20 @@ import {
 import { clsx } from 'clsx';
 import {
   calculateExpenseNet,
+  CARI_TYPE_LABELS,
+  CariType,
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_LABELS,
   EXPENSE_DOC_TYPE_LABELS,
   EXPENSE_DOC_TYPES,
+  EXPENSE_PAYMENT_METHOD_LABELS,
+  EXPENSE_PAYMENT_METHODS,
   EXPENSE_TYPE_LABELS,
   EXPENSE_TYPES,
   ExpenseCategory,
   ExpenseDocType,
+  ExpensePaymentMethod,
+  ExpensePaymentStatus,
   ExpenseType,
   type CreateExpenseDto,
   type UpdateExpenseDto,
@@ -36,10 +44,12 @@ import {
   useCreateExpense,
   useDeleteExpense,
   useExpenses,
+  useMarkExpensePaid,
   useUpdateExpense,
   type ExpenseFilters,
   type ExpenseRecord,
 } from '../../hooks/use-expenses';
+import { useCustomers, type CustomerRecord } from '../../hooks/use-customers';
 import { useDrivers, useVehicles } from '../../hooks/use-fleet';
 import { useTrips } from '../../hooks/use-trips';
 import {
@@ -64,6 +74,33 @@ const EXPENSE_TYPE_BADGE_CLASSES: Record<ExpenseType, string> = {
   TRIP: 'border-sky-200 bg-sky-50 text-sky-800',
   GENERAL: 'border-stone-200 bg-stone-100 text-stone-700',
 };
+
+const MODAL_PAYMENT_METHOD_OPTIONS: ReadonlyArray<{
+  value: ExpensePaymentMethod;
+  label: string;
+}> = [
+  { value: ExpensePaymentMethod.KREDI_KARTI, label: 'Kredi Kartı' },
+  { value: ExpensePaymentMethod.HAVALE_EFT, label: 'Banka / Havale-EFT' },
+  { value: ExpensePaymentMethod.NAKIT, label: 'Nakit' },
+  { value: ExpensePaymentMethod.CARI_MAHSUP, label: 'Cari Mahsup' },
+];
+
+const PAYMENT_METHOD_BADGE_LABELS: Record<ExpensePaymentMethod, string> = {
+  NAKIT: 'Nakit',
+  KREDI_KARTI: 'Kredi Kartı',
+  HAVALE_EFT: 'Havale/EFT',
+  CARI_MAHSUP: 'Cari Mahsup',
+};
+
+function getCariSortPriority(cariType?: CariType): number {
+  if (cariType === CariType.TEDARIKCI) {
+    return 0;
+  }
+  if (cariType === CariType.MUSTERI_TEDARIKCI) {
+    return 1;
+  }
+  return 2;
+}
 
 function formatCurrency(value: number | null | undefined): string {
   const safe = typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -120,8 +157,12 @@ interface ExpenseFormState {
   amount: number | null;
   vatAmount: number | null;
   documentNo: string;
+  cariId: string | null;
   vendorName: string;
   description: string;
+  paymentStatus: ExpensePaymentStatus;
+  paymentMethod: ExpensePaymentMethod;
+  autoCreateSupplierCari: boolean;
 }
 
 function createEmptyExpenseForm(): ExpenseFormState {
@@ -137,8 +178,12 @@ function createEmptyExpenseForm(): ExpenseFormState {
     amount: null,
     vatAmount: 0,
     documentNo: '',
+    cariId: null,
     vendorName: '',
     description: '',
+    paymentStatus: ExpensePaymentStatus.ODENDI,
+    paymentMethod: ExpensePaymentMethod.KREDI_KARTI,
+    autoCreateSupplierCari: false,
   };
 }
 
@@ -155,8 +200,12 @@ function expenseToFormState(record: ExpenseRecord): ExpenseFormState {
     amount: record.amount,
     vatAmount: record.vatAmount ?? 0,
     documentNo: record.documentNo ?? record.invoiceNo ?? '',
-    vendorName: record.vendorName ?? record.firmName ?? '',
+    cariId: record.cariId ?? record.cari?.id ?? null,
+    vendorName: record.vendorName ?? record.firmName ?? record.cari?.name ?? '',
     description: record.description ?? '',
+    paymentStatus: record.paymentStatus ?? ExpensePaymentStatus.ODENDI,
+    paymentMethod: record.paymentMethod ?? ExpensePaymentMethod.KREDI_KARTI,
+    autoCreateSupplierCari: false,
   };
 }
 
@@ -165,6 +214,9 @@ export function ExpensesPage() {
   const [typeFilter, setTypeFilter] = useState<ExpenseType | ''>('');
   const [categoryFilter, setCategoryFilter] = useState<ExpenseCategory | ''>('');
   const [docTypeFilter, setDocTypeFilter] = useState<ExpenseDocType | ''>('');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    ExpensePaymentStatus | ''
+  >('');
   const [vehicleFilterId, setVehicleFilterId] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -178,11 +230,19 @@ export function ExpensesPage() {
   const [tripSheetOpen, setTripSheetOpen] = useState(false);
   const [vehicleSheetOpen, setVehicleSheetOpen] = useState(false);
   const [driverSheetOpen, setDriverSheetOpen] = useState(false);
+  const [cariSheetOpen, setCariSheetOpen] = useState(false);
+
+  const [markPaidExpense, setMarkPaidExpense] = useState<ExpenseRecord | null>(null);
+  const [markPaidMethod, setMarkPaidMethod] = useState<ExpensePaymentMethod>(
+    ExpensePaymentMethod.NAKIT,
+  );
+  const [markPaidError, setMarkPaidError] = useState<string | null>(null);
 
   const [deletingExpense, setDeletingExpense] = useState<ExpenseRecord | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const drawerTitleId = useId();
+  const markPaidDialogTitleId = useId();
   const deleteDialogTitleId = useId();
 
   const filters = useMemo<ExpenseFilters>(
@@ -191,26 +251,39 @@ export function ExpensesPage() {
       type: typeFilter || undefined,
       category: categoryFilter || undefined,
       docType: docTypeFilter || undefined,
+      paymentStatus: paymentStatusFilter || undefined,
       vehicleId: vehicleFilterId || undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
     }),
-    [categoryFilter, dateFrom, dateTo, docTypeFilter, search, typeFilter, vehicleFilterId],
+    [
+      categoryFilter,
+      dateFrom,
+      dateTo,
+      docTypeFilter,
+      paymentStatusFilter,
+      search,
+      typeFilter,
+      vehicleFilterId,
+    ],
   );
 
   const expensesQuery = useExpenses(filters);
   const vehiclesQuery = useVehicles();
   const tripsQuery = useTrips();
   const driversQuery = useDrivers();
+  const customersQuery = useCustomers();
 
   const createExpense = useCreateExpense();
   const updateExpense = useUpdateExpense();
+  const markExpensePaid = useMarkExpensePaid();
   const deleteExpense = useDeleteExpense();
 
   const items = expensesQuery.data?.items ?? [];
   const vehicles = vehiclesQuery.data ?? [];
   const trips = tripsQuery.data ?? [];
   const drivers = driversQuery.data ?? [];
+  const customers = customersQuery.data ?? [];
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -229,6 +302,29 @@ export function ExpensesPage() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!markPaidExpense) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !markExpensePaid.isPending) {
+        setMarkPaidExpense(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [markExpensePaid.isPending, markPaidExpense]);
+
+  const cariById = useMemo(() => {
+    const map = new Map<string, CustomerRecord>();
+    for (const c of customers) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [customers]);
 
   const vehicleById = useMemo(() => {
     const map = new Map<string, (typeof vehicles)[number]>();
@@ -338,6 +434,41 @@ export function ExpensesPage() {
     [drivers],
   );
 
+  const cariOptions = useMemo<SearchableSheetOption[]>(() => {
+    const sorted = [...customers].sort((a, b) => {
+      const priorityDiff =
+        getCariSortPriority(a.cariType) - getCariSortPriority(b.cariType);
+      if (priorityDiff !== 0) {
+        return priorityDiff;
+      }
+      return a.name.localeCompare(b.name, 'tr-TR');
+    });
+    return sorted.map((customer) => ({
+      value: customer.id,
+      label: customer.name,
+      subtitle:
+        [customer.taxNumber, customer.phone].filter(Boolean).join(' · ') ||
+        undefined,
+      badge: customer.cariType ? CARI_TYPE_LABELS[customer.cariType] : undefined,
+      keywords: [
+        customer.name,
+        customer.taxNumber ?? '',
+        customer.phone ?? '',
+        customer.cariType ? CARI_TYPE_LABELS[customer.cariType] : '',
+      ],
+    }));
+  }, [customers]);
+
+  const handleSelectCari = (cariId: string) => {
+    const customer = cariById.get(cariId);
+    setForm((prev) => ({
+      ...prev,
+      cariId,
+      vendorName: customer ? customer.name : prev.vendorName,
+      autoCreateSupplierCari: false,
+    }));
+  };
+
   const handleSelectTrip = (tripId: string) => {
     const trip = tripById.get(tripId);
     if (!trip) {
@@ -401,6 +532,24 @@ export function ExpensesPage() {
       setFormError('KDV tutarı brüt tutardan büyük olamaz.');
       return;
     }
+    if (
+      form.paymentStatus === ExpensePaymentStatus.ODENMEDI &&
+      !form.cariId &&
+      form.autoCreateSupplierCari &&
+      !form.vendorName.trim()
+    ) {
+      setFormError(
+        'Tedarikçi carisi otomatik oluşturmak için Firma / İstasyon adı girilmelidir.',
+      );
+      return;
+    }
+
+    const effectivePaymentMethod =
+      form.paymentStatus === ExpensePaymentStatus.ODENDI ? form.paymentMethod : null;
+    const shouldAutoCreateCari =
+      form.paymentStatus === ExpensePaymentStatus.ODENMEDI &&
+      !form.cariId &&
+      form.autoCreateSupplierCari;
 
     try {
       if (editingExpense) {
@@ -416,6 +565,10 @@ export function ExpensesPage() {
           vatAmount: effectiveVat,
           documentNo: form.documentNo.trim() || null,
           vendorName: form.vendorName.trim() || null,
+          cariId: form.cariId,
+          paymentStatus: form.paymentStatus,
+          paymentMethod: effectivePaymentMethod,
+          autoCreateSupplierCari: shouldAutoCreateCari || undefined,
           description: form.description.trim() || null,
         };
         await updateExpense.mutateAsync({ id: editingExpense.id, payload });
@@ -432,6 +585,10 @@ export function ExpensesPage() {
           vatAmount: effectiveVat,
           documentNo: form.documentNo.trim() || null,
           vendorName: form.vendorName.trim() || null,
+          cariId: form.cariId,
+          paymentStatus: form.paymentStatus,
+          paymentMethod: effectivePaymentMethod,
+          autoCreateSupplierCari: shouldAutoCreateCari || undefined,
           description: form.description.trim() || null,
         };
         await createExpense.mutateAsync(payload);
@@ -440,6 +597,30 @@ export function ExpensesPage() {
     } catch (error: unknown) {
       setFormError(
         error instanceof Error ? error.message : 'Kayıt kaydedilirken hata oluştu.',
+      );
+    }
+  };
+
+  const openMarkPaidDialog = (record: ExpenseRecord) => {
+    setMarkPaidError(null);
+    setMarkPaidMethod(ExpensePaymentMethod.NAKIT);
+    setMarkPaidExpense(record);
+  };
+
+  const confirmMarkPaid = async () => {
+    if (!markPaidExpense) {
+      return;
+    }
+    setMarkPaidError(null);
+    try {
+      await markExpensePaid.mutateAsync({
+        id: markPaidExpense.id,
+        paymentMethod: markPaidMethod,
+      });
+      setMarkPaidExpense(null);
+    } catch (error: unknown) {
+      setMarkPaidError(
+        error instanceof Error ? error.message : 'Ödeme durumu güncellenirken hata oluştu.',
       );
     }
   };
@@ -540,20 +721,67 @@ export function ExpensesPage() {
       {
         key: 'vendor',
         header: 'Firma / Belge No',
-        sortValue: (item) => item.vendorName ?? item.firmName ?? '',
+        sortValue: (item) => item.cari?.name ?? item.vendorName ?? item.firmName ?? '',
         render: (item) => {
-          const vendor = item.vendorName ?? item.firmName;
+          const vendor = item.cari?.name ?? item.vendorName ?? item.firmName;
           const docNo = item.documentNo ?? item.invoiceNo;
           if (!vendor && !docNo) {
             return <span className="text-slate-400">—</span>;
           }
           return (
-            <div className="max-w-[200px] truncate">
+            <div className="max-w-[210px] truncate">
               <span className="text-slate-800">{vendor || '—'}</span>
+              {item.cariId && (
+                <span className="ml-1.5 inline-flex rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-slate-600">
+                  Cari
+                </span>
+              )}
               {docNo && (
                 <span className="ml-1.5 font-mono text-xs text-slate-500">#{docNo}</span>
               )}
             </div>
+          );
+        },
+      },
+      {
+        key: 'payment',
+        header: 'Ödeme Durumu',
+        sortValue: (item) => {
+          if (item.paymentStatus === ExpensePaymentStatus.ODENMEDI) {
+            return '0-ODENMEDI';
+          }
+          return `1-ODENDI-${item.paymentMethod ?? ''}`;
+        },
+        render: (item) => {
+          const isUnpaid = item.paymentStatus === ExpensePaymentStatus.ODENMEDI;
+          if (isUnpaid) {
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  Ödenmedi / Açık Hesap
+                </span>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openMarkPaidDialog(item);
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-xs font-medium text-emerald-700 transition-colors duration-150 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ödendi İşaretle
+                </button>
+              </div>
+            );
+          }
+
+          const methodLabel = item.paymentMethod
+            ? PAYMENT_METHOD_BADGE_LABELS[item.paymentMethod]
+            : null;
+          return (
+            <span className="inline-flex rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+              {methodLabel ? `Ödendi · ${methodLabel}` : 'Ödendi'}
+            </span>
           );
         },
       },
@@ -606,6 +834,13 @@ export function ExpensesPage() {
   const rowActions = useMemo<AdaptiveRowAction<ExpenseRecord>[]>(
     () => [
       {
+        id: 'mark-paid',
+        label: 'Ödendi İşaretle',
+        icon: <CheckCircle2 className="h-4 w-4" aria-hidden="true" />,
+        hidden: (item) => item.paymentStatus !== ExpensePaymentStatus.ODENMEDI,
+        onClick: openMarkPaidDialog,
+      },
+      {
         id: 'edit',
         label: 'Düzenle',
         icon: <Pencil className="h-4 w-4" aria-hidden="true" />,
@@ -626,12 +861,20 @@ export function ExpensesPage() {
   );
 
   const hasActiveFilters = Boolean(
-    search || typeFilter || categoryFilter || docTypeFilter || vehicleFilterId || dateFrom || dateTo,
+    search ||
+      typeFilter ||
+      categoryFilter ||
+      docTypeFilter ||
+      paymentStatusFilter ||
+      vehicleFilterId ||
+      dateFrom ||
+      dateTo,
   );
 
   const selectedTrip = form.tripId ? tripById.get(form.tripId) : undefined;
   const selectedVehicle = form.vehicleId ? vehicleById.get(form.vehicleId) : undefined;
   const selectedDriver = form.driverId ? driverById.get(form.driverId) : undefined;
+  const selectedCari = form.cariId ? cariById.get(form.cariId) : undefined;
   const filterVehicle = vehicleFilterId ? vehicleById.get(vehicleFilterId) : undefined;
   const isSaving = createExpense.isPending || updateExpense.isPending;
 
@@ -772,7 +1015,25 @@ export function ExpensesPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-3">
+            <label htmlFor="expense-payment-status-filter" className="sr-only">
+              Ödeme durumu
+            </label>
+            <select
+              id="expense-payment-status-filter"
+              value={paymentStatusFilter}
+              onChange={(event) =>
+                setPaymentStatusFilter(event.target.value as ExpensePaymentStatus | '')
+              }
+              className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+            >
+              <option value="">Tüm Ödeme Durumları</option>
+              <option value={ExpensePaymentStatus.ODENDI}>Ödenenler</option>
+              <option value={ExpensePaymentStatus.ODENMEDI}>Ödenmeyenler / Borçlar</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
             <button
               type="button"
               onClick={() => setVehicleFilterSheetOpen(true)}
@@ -792,7 +1053,7 @@ export function ExpensesPage() {
             </button>
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2">
             <label htmlFor="expense-date-from" className="sr-only">
               Başlangıç tarihi
             </label>
@@ -806,7 +1067,7 @@ export function ExpensesPage() {
             />
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2">
             <label htmlFor="expense-date-to" className="sr-only">
               Bitiş tarihi
             </label>
@@ -829,6 +1090,7 @@ export function ExpensesPage() {
                 setTypeFilter('');
                 setCategoryFilter('');
                 setDocTypeFilter('');
+                setPaymentStatusFilter('');
                 setVehicleFilterId(null);
                 setDateFrom('');
                 setDateTo('');
@@ -1189,44 +1451,238 @@ export function ExpensesPage() {
                     </dl>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/50 p-3.5">
                     <div>
-                      <label
-                        htmlFor="expense-vendor"
-                        className="mb-1.5 block text-sm font-medium text-slate-700"
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-slate-700">
+                          Kayıtlı Cari Seç (Opsiyonel)
+                        </span>
+                        {form.cariId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({ ...prev, cariId: null }))
+                            }
+                            className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline"
+                          >
+                            Cari bağlantısını kaldır
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCariSheetOpen(true)}
+                        className="flex min-h-[44px] w-full items-center justify-between rounded-md border border-slate-300 bg-white px-3 text-left text-sm transition-colors duration-150 hover:bg-slate-50"
                       >
-                        Firma / İstasyon
-                      </label>
-                      <input
-                        id="expense-vendor"
-                        type="text"
-                        value={form.vendorName}
-                        onChange={(event) =>
-                          setForm((prev) => ({ ...prev, vendorName: event.target.value }))
-                        }
-                        placeholder="OPET Akaryakıt"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                      />
+                        <span className="flex items-center gap-2 truncate">
+                          <Building2
+                            className="h-4 w-4 shrink-0 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <span
+                            className={clsx(
+                              selectedCari
+                                ? 'font-medium text-slate-900'
+                                : 'text-slate-400',
+                            )}
+                          >
+                            {selectedCari
+                              ? selectedCari.name
+                              : 'Tedarikçi veya cari hesap seç...'}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          {selectedCari?.cariType && (
+                            <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                              {CARI_TYPE_LABELS[selectedCari.cariType]}
+                            </span>
+                          )}
+                          <span className="text-xs text-slate-500">Seç</span>
+                        </span>
+                      </button>
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="expense-doc-no"
-                        className="mb-1.5 block text-sm font-medium text-slate-700"
-                      >
-                        Belge / Fatura No
-                      </label>
-                      <input
-                        id="expense-doc-no"
-                        type="text"
-                        value={form.documentNo}
-                        onChange={(event) =>
-                          setForm((prev) => ({ ...prev, documentNo: event.target.value }))
-                        }
-                        placeholder="GIB202600001482"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                      />
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="expense-vendor"
+                          className="mb-1.5 block text-sm font-medium text-slate-700"
+                        >
+                          Firma / İstasyon
+                        </label>
+                        <input
+                          id="expense-vendor"
+                          type="text"
+                          value={form.vendorName}
+                          onChange={(event) => {
+                            const nextVendor = event.target.value;
+                            setForm((prev) => ({
+                              ...prev,
+                              vendorName: nextVendor,
+                              cariId:
+                                selectedCari && nextVendor.trim() !== selectedCari.name
+                                  ? null
+                                  : prev.cariId,
+                            }));
+                          }}
+                          placeholder="OPET Akaryakıt"
+                          className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                        <p className="mt-1 text-xs text-slate-500">
+                          Kayıtlı cari seçildiğinde otomatik dolar veya serbest metin yazılabilir.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="expense-doc-no"
+                          className="mb-1.5 block text-sm font-medium text-slate-700"
+                        >
+                          Belge / Fatura No
+                        </label>
+                        <input
+                          id="expense-doc-no"
+                          type="text"
+                          value={form.documentNo}
+                          onChange={(event) =>
+                            setForm((prev) => ({ ...prev, documentNo: event.target.value }))
+                          }
+                          placeholder="GIB202600001482"
+                          className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="space-y-3.5 rounded-lg border border-slate-200 bg-slate-50/50 p-3.5">
+                    <div>
+                      <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                        Ödeme Bilgisi
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Ödeme durumu"
+                        className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={form.paymentStatus === ExpensePaymentStatus.ODENDI}
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              paymentStatus: ExpensePaymentStatus.ODENDI,
+                              autoCreateSupplierCari: false,
+                            }))
+                          }
+                          className={clsx(
+                            'min-h-[44px] rounded-md border px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900',
+                            form.paymentStatus === ExpensePaymentStatus.ODENDI
+                              ? 'border-emerald-700 bg-emerald-700 text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+                          )}
+                        >
+                          Ödendi
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={form.paymentStatus === ExpensePaymentStatus.ODENMEDI}
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              paymentStatus: ExpensePaymentStatus.ODENMEDI,
+                            }))
+                          }
+                          className={clsx(
+                            'min-h-[44px] rounded-md border px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900',
+                            form.paymentStatus === ExpensePaymentStatus.ODENMEDI
+                              ? 'border-amber-700 bg-amber-700 text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+                          )}
+                        >
+                          Ödenmedi (Açık Hesap / Veresiye)
+                        </button>
+                      </div>
+                    </div>
+
+                    {form.paymentStatus === ExpensePaymentStatus.ODENDI && (
+                      <div>
+                        <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500">
+                          Ödeme Yöntemi
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Ödeme yöntemi"
+                          className="grid grid-cols-2 gap-2"
+                        >
+                          {MODAL_PAYMENT_METHOD_OPTIONS.map((option) => {
+                            const active = form.paymentMethod === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    paymentMethod: option.value,
+                                  }))
+                                }
+                                className={clsx(
+                                  'min-h-[42px] rounded-md border px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900',
+                                  active
+                                    ? 'border-slate-900 bg-slate-900 text-white'
+                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+                                )}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {form.paymentStatus === ExpensePaymentStatus.ODENMEDI && !form.cariId && (
+                      <div className="rounded-md border border-amber-200 bg-amber-50 p-3">
+                        <label
+                          htmlFor="expense-auto-create-cari"
+                          className="flex cursor-pointer items-start gap-2.5 text-sm text-amber-950"
+                        >
+                          <input
+                            id="expense-auto-create-cari"
+                            type="checkbox"
+                            checked={form.autoCreateSupplierCari}
+                            onChange={(event) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                autoCreateSupplierCari: event.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-400 text-slate-900 focus:ring-slate-900"
+                          />
+                          <span>
+                            <span className="font-medium">
+                              Bu firmayı Tedarikçi Carisi olarak otomatik oluştur ve borç kaydet
+                            </span>
+                            <span className="mt-0.5 block text-xs text-amber-800">
+                              {form.vendorName.trim()
+                                ? `"${form.vendorName.trim()}" adına tedarikçi carisi açılır ve açık borç Cariler ekranında takip edilir.`
+                                : 'Otomatik cari oluşturmak için yukarıya Firma / İstasyon adı giriniz.'}
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+                    )}
+
+                    {form.paymentStatus === ExpensePaymentStatus.ODENMEDI && selectedCari && (
+                      <p className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                        Bu tutar <span className="font-semibold text-slate-900">{selectedCari.name}</span>{' '}
+                        carisine açık borç olarak işlenecektir.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1344,6 +1800,147 @@ export function ExpensesPage() {
         error={driversQuery.error?.message ?? null}
         onRetry={() => void driversQuery.refetch()}
       />
+
+      <SearchableBottomSheet
+        open={cariSheetOpen}
+        onOpenChange={setCariSheetOpen}
+        title="Cari Hesap Seç"
+        description="Tedarikçiler üst sırada listelenir. Seçilen cari Firma / İstasyon alanını otomatik doldurur."
+        options={cariOptions}
+        selectedValue={form.cariId}
+        onSelect={(option) => handleSelectCari(option.value)}
+        allowClear
+        onClear={() => setForm((prev) => ({ ...prev, cariId: null }))}
+        clearLabel="Cari Bağlantısını Kaldır"
+        searchPlaceholder="Cari adı, vergi no veya telefon ara..."
+        isLoading={customersQuery.isLoading}
+        error={customersQuery.error?.message ?? null}
+        onRetry={() => void customersQuery.refetch()}
+      />
+
+      {markPaidExpense &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div
+              className="fixed inset-0 bg-slate-950/45"
+              aria-hidden="true"
+              onClick={
+                markExpensePaid.isPending ? undefined : () => setMarkPaidExpense(null)
+              }
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={markPaidDialogTitleId}
+              className="relative z-10 w-full max-w-md rounded-lg border border-slate-200 bg-white p-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id={markPaidDialogTitleId}
+                    className="text-base font-semibold tracking-tight text-slate-900"
+                  >
+                    Ödendi Olarak İşaretle
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {formatDate(markPaidExpense.expenseDate)} ·{' '}
+                    {EXPENSE_CATEGORY_LABELS[markPaidExpense.category]}
+                    {(markPaidExpense.cari?.name ??
+                      markPaidExpense.vendorName ??
+                      markPaidExpense.firmName) &&
+                      ` · ${
+                        markPaidExpense.cari?.name ??
+                        markPaidExpense.vendorName ??
+                        markPaidExpense.firmName
+                      }`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={markExpensePaid.isPending}
+                  onClick={() => setMarkPaidExpense(null)}
+                  aria-label="Kapat"
+                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <span className="text-xs text-slate-500">Ödenecek Tutar</span>
+                <p className="mt-0.5 text-lg font-semibold tabular-nums text-slate-900">
+                  {formatCurrency(markPaidExpense.amount)}
+                </p>
+              </div>
+
+              <div className="mt-4">
+                <span className="mb-2 block text-sm font-medium text-slate-700">
+                  Ödeme Yöntemi
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Ödeme yöntemi seçimi"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  {EXPENSE_PAYMENT_METHODS.map((method) => {
+                    const active = markPaidMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setMarkPaidMethod(method)}
+                        className={clsx(
+                          'min-h-[44px] rounded-md border px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900',
+                          active
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+                        )}
+                      >
+                        {EXPENSE_PAYMENT_METHOD_LABELS[method]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {markPaidError && (
+                <div
+                  role="alert"
+                  className="mt-3 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{markPaidError}</span>
+                </div>
+              )}
+
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={markExpensePaid.isPending}
+                  onClick={() => setMarkPaidExpense(null)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  disabled={markExpensePaid.isPending}
+                  onClick={() => void confirmMarkPaid()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {markExpensePaid.isPending && (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  )}
+                  Ödendi Olarak Kaydet
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {deletingExpense &&
         typeof document !== 'undefined' &&
