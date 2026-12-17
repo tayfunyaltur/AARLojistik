@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
+  CUSTOMER_PAYMENT_METHOD_LABELS,
+  CustomerPaymentDirection,
+  CustomerPaymentMethod,
   VAT_RATES,
   WITHHOLD_MODES,
   WITHHOLD_MODE_LABELS,
@@ -37,13 +40,8 @@ import {
 
 type PaymentMethod = CreateCustomerPaymentDto['paymentMethod'];
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  BANK_TRANSFER: 'Havale / EFT',
-  CASH: 'Nakit',
-  CHECK: 'Çek',
-  PROMISSORY_NOTE: 'Senet',
-  OTHER: 'Diğer',
-};
+const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> =
+  CUSTOMER_PAYMENT_METHOD_LABELS;
 
 const CURRENCY_FORMATTER = new Intl.NumberFormat('tr-TR', {
   style: 'currency',
@@ -140,7 +138,7 @@ function createEmptyPaymentForm(): PaymentFormState {
   return {
     paymentDate: todayIsoDate(),
     amount: null,
-    paymentMethod: 'BANK_TRANSFER',
+    paymentMethod: CustomerPaymentMethod.HAVALE_EFT,
     referenceNo: '',
     notes: '',
   };
@@ -259,6 +257,7 @@ export function CustomersPage() {
         customerId: paymentCustomer.id,
         paymentDate: paymentForm.paymentDate,
         amount: paymentForm.amount,
+        direction: CustomerPaymentDirection.INCOMING,
         paymentMethod: paymentForm.paymentMethod,
         referenceNo: paymentForm.referenceNo.trim() || null,
         notes: paymentForm.notes.trim() || null,
