@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowUpRight,
   CreditCard,
   FileText,
   Pencil,
@@ -12,6 +13,11 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
+  CUSTOMER_TYPES,
+  CUSTOMER_TYPE_LABELS,
+  CustomerPaymentDirection,
+  CustomerPaymentMethod,
+  CustomerType,
   VAT_RATES,
   WITHHOLD_MODES,
   WITHHOLD_MODE_LABELS,
@@ -36,14 +42,26 @@ import {
 } from '../../hooks/use-customers';
 
 type PaymentMethod = CreateCustomerPaymentDto['paymentMethod'];
+type CariTypeFilter = 'all' | 'MUSTERI' | 'TEDARIKCI';
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  BANK_TRANSFER: 'Havale / EFT',
-  CASH: 'Nakit',
-  CHECK: 'Çek',
-  PROMISSORY_NOTE: 'Senet',
-  OTHER: 'Diğer',
-};
+const OUTGOING_PAYMENT_METHODS: ReadonlyArray<{
+  value: PaymentMethod;
+  label: string;
+}> = [
+  { value: CustomerPaymentMethod.NAKIT, label: 'Nakit' },
+  { value: CustomerPaymentMethod.KREDI_KARTI, label: 'Kredi Kartı' },
+  { value: CustomerPaymentMethod.HAVALE_EFT, label: 'Havale / EFT' },
+];
+
+const INCOMING_PAYMENT_METHODS: ReadonlyArray<{
+  value: PaymentMethod;
+  label: string;
+}> = [
+  { value: CustomerPaymentMethod.HAVALE_EFT, label: 'Havale / EFT' },
+  { value: CustomerPaymentMethod.NAKIT, label: 'Nakit' },
+  { value: CustomerPaymentMethod.KREDI_KARTI, label: 'Kredi Kartı' },
+  { value: CustomerPaymentMethod.CARI_MAHSUP, label: 'Cari Mahsup' },
+];
 
 const CURRENCY_FORMATTER = new Intl.NumberFormat('tr-TR', {
   style: 'currency',
@@ -60,10 +78,30 @@ function getRemainingBalance(customer: CustomerRecord): number {
   if (typeof customer.balance === 'number') {
     return customer.balance;
   }
+  if (
+    typeof customer.remainingReceivable === 'number' ||
+    typeof customer.remainingPayable === 'number'
+  ) {
+    return (customer.remainingReceivable ?? 0) - (customer.remainingPayable ?? 0);
+  }
   const invoiced = customer.totalInvoiced ?? 0;
   const uninvoiced = customer.uninvoicedTripsTotal ?? 0;
   const paid = customer.totalPaid ?? 0;
   return invoiced + uninvoiced - paid;
+}
+
+function getReceivableAmount(customer: CustomerRecord): number {
+  if (typeof customer.remainingReceivable === 'number') {
+    return Math.max(0, customer.remainingReceivable);
+  }
+  return Math.max(0, getRemainingBalance(customer));
+}
+
+function getPayableAmount(customer: CustomerRecord): number {
+  if (typeof customer.remainingPayable === 'number') {
+    return Math.max(0, customer.remainingPayable);
+  }
+  return Math.max(0, -getRemainingBalance(customer));
 }
 
 function todayIsoDate(): string {
@@ -72,6 +110,7 @@ function todayIsoDate(): string {
 
 interface CustomerFormState {
   name: string;
+  cariType: CustomerType;
   phone: string;
   taxOffice: string;
   taxNumber: string;
@@ -87,6 +126,7 @@ interface CustomerFormState {
 function createEmptyCustomerForm(): CustomerFormState {
   return {
     name: '',
+    cariType: CustomerType.MUSTERI,
     phone: '',
     taxOffice: '',
     taxNumber: '',
@@ -115,6 +155,7 @@ function customerToFormState(customer: CustomerRecord): CustomerFormState {
 
   return {
     name: customer.name,
+    cariType: customer.cariType ?? CustomerType.MUSTERI,
     phone: customer.phone ?? '',
     taxOffice,
     taxNumber,
@@ -129,6 +170,7 @@ function customerToFormState(customer: CustomerRecord): CustomerFormState {
 }
 
 interface PaymentFormState {
+  direction: CustomerPaymentDirection;
   paymentDate: string;
   amount: number | null;
   paymentMethod: PaymentMethod;
@@ -136,11 +178,14 @@ interface PaymentFormState {
   notes: string;
 }
 
-function createEmptyPaymentForm(): PaymentFormState {
+function createEmptyPaymentForm(
+  direction: CustomerPaymentDirection = CustomerPaymentDirection.INCOMING,
+): PaymentFormState {
   return {
+    direction,
     paymentDate: todayIsoDate(),
     amount: null,
-    paymentMethod: 'BANK_TRANSFER',
+    paymentMethod: CustomerPaymentMethod.HAVALE_EFT,
     referenceNo: '',
     notes: '',
   };
@@ -150,6 +195,7 @@ export function CustomersPage() {
   const navigate = useNavigate();
 
   const [search, setSearch] = useState('');
+  const [cariTypeFilter, setCariTypeFilter] = useState<CariTypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
 
   const [formOpen, setFormOpen] = useState(false);
@@ -158,7 +204,9 @@ export function CustomersPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const [paymentCustomer, setPaymentCustomer] = useState<CustomerRecord | null>(null);
-  const [paymentForm, setPaymentForm] = useState<PaymentFormState>(createEmptyPaymentForm);
+  const [paymentForm, setPaymentForm] = useState<PaymentFormState>(() =>
+    createEmptyPaymentForm(CustomerPaymentDirection.INCOMING),
+  );
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const [deletingCustomer, setDeletingCustomer] = useState<CustomerRecord | null>(null);
@@ -166,6 +214,7 @@ export function CustomersPage() {
 
   const customersQuery = useCustomers({
     search: search.trim() || undefined,
+    cariType: cariTypeFilter === 'all' ? undefined : cariTypeFilter,
     isActive: statusFilter === 'all' ? undefined : statusFilter === 'active',
   });
 
@@ -176,8 +225,16 @@ export function CustomersPage() {
 
   const customers = customersQuery.data ?? [];
 
-  const totalReceivable = useMemo(
-    () => customers.reduce((sum, customer) => sum + Math.max(0, getRemainingBalance(customer)), 0),
+  const { totalReceivable, totalPayable } = useMemo(
+    () =>
+      customers.reduce(
+        (acc, customer) => {
+          acc.totalReceivable += getReceivableAmount(customer);
+          acc.totalPayable += getPayableAmount(customer);
+          return acc;
+        },
+        { totalReceivable: 0, totalPayable: 0 },
+      ),
     [customers],
   );
 
@@ -195,9 +252,12 @@ export function CustomersPage() {
     setFormOpen(true);
   };
 
-  const openPaymentModal = (customer: CustomerRecord) => {
+  const openPaymentModal = (
+    customer: CustomerRecord,
+    direction: CustomerPaymentDirection,
+  ) => {
     setPaymentCustomer(customer);
-    setPaymentForm(createEmptyPaymentForm());
+    setPaymentForm(createEmptyPaymentForm(direction));
     setPaymentError(null);
   };
 
@@ -206,16 +266,37 @@ export function CustomersPage() {
     setDeleteError(null);
   };
 
+  const handlePaymentDirectionChange = (direction: CustomerPaymentDirection) => {
+    const allowedMethods =
+      direction === CustomerPaymentDirection.OUTGOING
+        ? OUTGOING_PAYMENT_METHODS
+        : INCOMING_PAYMENT_METHODS;
+    setPaymentForm((prev) => {
+      const isMethodAllowed = allowedMethods.some(
+        (item) => item.value === prev.paymentMethod,
+      );
+      return {
+        ...prev,
+        direction,
+        paymentMethod: isMethodAllowed
+          ? prev.paymentMethod
+          : CustomerPaymentMethod.HAVALE_EFT,
+      };
+    });
+    setPaymentError(null);
+  };
+
   const handleCustomerSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedName = formState.name.trim();
     if (trimmedName.length < 2) {
-      setFormError('Müşteri adı en az 2 karakter olmalıdır.');
+      setFormError('Cari adı en az 2 karakter olmalıdır.');
       return;
     }
 
     const payload: CreateCustomerDto = {
       name: trimmedName,
+      cariType: formState.cariType,
       phone: formState.phone.trim() || null,
       taxOffice: formState.taxOffice.trim() || null,
       taxNumber: formState.taxNumber.trim() || null,
@@ -237,7 +318,7 @@ export function CustomersPage() {
       }
       setFormOpen(false);
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Müşteri kaydedilemedi.';
+      const message = error instanceof Error ? error.message : 'Cari kaydedilemedi.';
       setFormError(message);
     }
   };
@@ -248,8 +329,14 @@ export function CustomersPage() {
       return;
     }
 
+    const isOutgoing = paymentForm.direction === CustomerPaymentDirection.OUTGOING;
+
     if (!paymentForm.amount || paymentForm.amount <= 0) {
-      setPaymentError('Tahsilat tutarı sıfırdan büyük olmalıdır.');
+      setPaymentError(
+        isOutgoing
+          ? 'Ödeme tutarı sıfırdan büyük olmalıdır.'
+          : 'Tahsilat tutarı sıfırdan büyük olmalıdır.',
+      );
       return;
     }
 
@@ -259,13 +346,15 @@ export function CustomersPage() {
         customerId: paymentCustomer.id,
         paymentDate: paymentForm.paymentDate,
         amount: paymentForm.amount,
+        direction: paymentForm.direction,
         paymentMethod: paymentForm.paymentMethod,
         referenceNo: paymentForm.referenceNo.trim() || null,
         notes: paymentForm.notes.trim() || null,
       });
       setPaymentCustomer(null);
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Tahsilat kaydedilemedi.';
+      const fallback = isOutgoing ? 'Ödeme kaydedilemedi.' : 'Tahsilat kaydedilemedi.';
+      const message = error instanceof Error ? error.message : fallback;
       setPaymentError(message);
     }
   };
@@ -279,7 +368,7 @@ export function CustomersPage() {
       await deleteCustomer.mutateAsync(deletingCustomer.id);
       setDeletingCustomer(null);
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Müşteri silinemedi.';
+      const message = error instanceof Error ? error.message : 'Cari silinemedi.';
       setDeleteError(message);
     }
   };
@@ -288,29 +377,44 @@ export function CustomersPage() {
     () => [
       {
         key: 'name',
-        header: 'Müşteri',
+        header: 'Cari',
         isPrimary: true,
         sortValue: (customer) => customer.name,
-        render: (customer) => (
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-slate-900">{customer.name}</span>
-            {!customer.isActive && (
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                Pasif
-              </span>
-            )}
-          </div>
-        ),
+        render: (customer) => {
+          const cariType = customer.cariType ?? CustomerType.MUSTERI;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-slate-900">{customer.name}</span>
+              {cariType === CustomerType.TEDARIKCI && (
+                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                  {CUSTOMER_TYPE_LABELS[CustomerType.TEDARIKCI]}
+                </span>
+              )}
+              {cariType === CustomerType.MUSTERI_TEDARIKCI && (
+                <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-800">
+                  {CUSTOMER_TYPE_LABELS[CustomerType.MUSTERI_TEDARIKCI]}
+                </span>
+              )}
+              {customer.isActive === false && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  Pasif
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'tax',
         header: 'Vergi Bilgisi',
         isSecondary: true,
-        sortValue: (customer) => customer.taxNumber ?? '',
+        sortValue: (customer) => customer.taxNumber ?? customer.taxInfo ?? '',
         render: (customer) =>
-          customer.taxOffice || customer.taxNumber ? (
+          customer.taxOffice || customer.taxNumber || customer.taxInfo ? (
             <span className="text-xs text-slate-500">
-              {[customer.taxOffice, customer.taxNumber].filter(Boolean).join(' / ')}
+              {customer.taxOffice || customer.taxNumber
+                ? [customer.taxOffice, customer.taxNumber].filter(Boolean).join(' / ')
+                : customer.taxInfo}
             </span>
           ) : (
             <span className="text-xs text-slate-400">—</span>
@@ -350,23 +454,38 @@ export function CustomersPage() {
       },
       {
         key: 'balance',
-        header: 'Kalan Alacağımız',
+        header: 'Bakiye',
         align: 'right',
         sortValue: (customer) => getRemainingBalance(customer),
         render: (customer) => {
           const remaining = getRemainingBalance(customer);
+          if (remaining > 0) {
+            return (
+              <div className="inline-flex items-center justify-end gap-2">
+                <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                  Alacaklıyız
+                </span>
+                <span className="font-semibold tabular-nums text-emerald-700">
+                  {formatTry(remaining)}
+                </span>
+              </div>
+            );
+          }
+          if (remaining < 0) {
+            return (
+              <div className="inline-flex items-center justify-end gap-2">
+                <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">
+                  Borçluyuz
+                </span>
+                <span className="font-semibold tabular-nums text-red-700">
+                  {formatTry(Math.abs(remaining))}
+                </span>
+              </div>
+            );
+          }
           return (
-            <span
-              className={clsx(
-                'font-semibold tabular-nums',
-                remaining > 0
-                  ? 'text-red-700'
-                  : remaining < 0
-                    ? 'text-emerald-700'
-                    : 'text-slate-700',
-              )}
-            >
-              {formatTry(remaining)}
+            <span className="font-medium tabular-nums text-slate-500">
+              {formatTry(0)}
             </span>
           );
         },
@@ -384,10 +503,24 @@ export function CustomersPage() {
         onClick: (customer) => navigate(`/customers/${customer.id}/statement`),
       },
       {
-        id: 'payment',
+        id: 'incoming-payment',
         label: 'Tahsilat Ekle',
         icon: <CreditCard className="h-4 w-4" aria-hidden="true" />,
-        onClick: openPaymentModal,
+        hidden: (customer) =>
+          customer.cariType === CustomerType.TEDARIKCI &&
+          getRemainingBalance(customer) <= 0,
+        onClick: (customer) =>
+          openPaymentModal(customer, CustomerPaymentDirection.INCOMING),
+      },
+      {
+        id: 'outgoing-payment',
+        label: 'Ödeme Yap',
+        icon: <ArrowUpRight className="h-4 w-4" aria-hidden="true" />,
+        hidden: (customer) =>
+          (customer.cariType ?? CustomerType.MUSTERI) === CustomerType.MUSTERI &&
+          getRemainingBalance(customer) >= 0,
+        onClick: (customer) =>
+          openPaymentModal(customer, CustomerPaymentDirection.OUTGOING),
       },
       {
         id: 'edit',
@@ -407,16 +540,23 @@ export function CustomersPage() {
   );
 
   const isSavingCustomer = createCustomer.isPending || updateCustomer.isPending;
+  const isOutgoingPayment = paymentForm.direction === CustomerPaymentDirection.OUTGOING;
+  const paymentMethodOptions = isOutgoingPayment
+    ? OUTGOING_PAYMENT_METHODS
+    : INCOMING_PAYMENT_METHODS;
+  const activePaymentBalance = paymentCustomer
+    ? getRemainingBalance(paymentCustomer)
+    : 0;
 
   return (
     <div className="space-y-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-            Müşteriler
+            Cariler
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Cari hesap bakiyeleri, tahsilat kayıtları ve müşteri ekstreleri
+            Müşteri ve tedarikçi bakiyeleri, tahsilat ve ödeme kayıtları
           </p>
         </div>
 
@@ -426,17 +566,17 @@ export function CustomersPage() {
           className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          Yeni Müşteri
+          Yeni Cari
         </button>
       </header>
 
       <section
-        aria-label="Müşteri özeti"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        aria-label="Cari özeti"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Toplam Müşteri
+            Toplam Cari
           </p>
           <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-slate-900">
             {customers.length}
@@ -444,18 +584,26 @@ export function CustomersPage() {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Toplam Kalan Alacağımız
+            TOPLAM KALAN ALACAĞIMIZ
+          </p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-emerald-700">
+            {formatTry(totalReceivable)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            TOPLAM KALAN BORCUMUZ
           </p>
           <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-red-700">
-            {formatTry(totalReceivable)}
+            {formatTry(totalPayable)}
           </p>
         </div>
       </section>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-sm">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex-1 lg:max-w-sm">
           <label htmlFor="customers-search" className="sr-only">
-            Müşteri ara
+            Cari ara
           </label>
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -466,38 +614,69 @@ export function CustomersPage() {
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Müşteri adı, telefon veya vergi no..."
+            placeholder="Cari adı, telefon veya vergi no..."
             className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
           />
         </div>
 
-        <div
-          role="group"
-          aria-label="Durum filtresi"
-          className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
-        >
-          {(
-            [
-              { value: 'active', label: 'Aktif' },
-              { value: 'inactive', label: 'Pasif' },
-              { value: 'all', label: 'Tümü' },
-            ] as const
-          ).map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => setStatusFilter(option.value)}
-              aria-pressed={statusFilter === option.value}
-              className={clsx(
-                'min-h-[40px] rounded px-3 text-xs font-medium transition-colors duration-150',
-                statusFilter === option.value
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900',
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Cari tipi filtresi"
+            className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
+          >
+            {(
+              [
+                { value: 'all', label: 'Tümü' },
+                { value: CustomerType.MUSTERI, label: 'Müşteriler' },
+                { value: CustomerType.TEDARIKCI, label: 'Tedarikçiler' },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setCariTypeFilter(option.value)}
+                aria-pressed={cariTypeFilter === option.value}
+                className={clsx(
+                  'min-h-[40px] rounded px-3 text-xs font-medium transition-colors duration-150',
+                  cariTypeFilter === option.value
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-900',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Durum filtresi"
+            className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
+          >
+            {(
+              [
+                { value: 'active', label: 'Aktif' },
+                { value: 'inactive', label: 'Pasif' },
+                { value: 'all', label: 'Tümü' },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setStatusFilter(option.value)}
+                aria-pressed={statusFilter === option.value}
+                className={clsx(
+                  'min-h-[40px] rounded px-3 text-xs font-medium transition-colors duration-150',
+                  statusFilter === option.value
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-900',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -513,22 +692,22 @@ export function CustomersPage() {
           void customersQuery.refetch();
         }}
         defaultSortKey="name"
-        caption="Müşteri listesi ve kalan alacak bakiyeleri"
-        emptyTitle="Müşteri kaydı bulunamadı"
+        caption="Cari listesi, alacak ve borç bakiyeleri"
+        emptyTitle="Cari kaydı bulunamadı"
         emptyDescription={
-          search.trim()
-            ? 'Arama kriterlerinize uyan müşteri bulunamadı.'
-            : 'Henüz kayıtlı müşteri yok. İlk müşteriyi ekleyerek başlayabilirsiniz.'
+          search.trim() || cariTypeFilter !== 'all'
+            ? 'Seçili arama veya cari tipi filtresine uyan kayıt bulunamadı.'
+            : 'Henüz kayıtlı cari yok. İlk müşteri veya tedarikçiyi ekleyerek başlayabilirsiniz.'
         }
         emptyAction={
-          !search.trim() ? (
+          !search.trim() && cariTypeFilter === 'all' ? (
             <button
               type="button"
               onClick={openCreateModal}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Yeni Müşteri Ekle
+              Yeni Cari Ekle
             </button>
           ) : undefined
         }
@@ -552,7 +731,7 @@ export function CustomersPage() {
                 id="customer-modal-title"
                 className="text-base font-semibold tracking-tight text-slate-900"
               >
-                {editingCustomer ? 'Müşteri Düzenle' : 'Yeni Müşteri'}
+                {editingCustomer ? 'Cari Düzenle' : 'Yeni Cari'}
               </h2>
               <button
                 type="button"
@@ -577,24 +756,52 @@ export function CustomersPage() {
                 </div>
               )}
 
-              <div>
-                <label
-                  htmlFor="customer-name"
-                  className="mb-1.5 block text-sm font-medium text-slate-700"
-                >
-                  Müşteri Unvanı <span className="text-red-600">*</span>
-                </label>
-                <input
-                  id="customer-name"
-                  type="text"
-                  required
-                  value={formState.name}
-                  onChange={(event) =>
-                    setFormState((prev) => ({ ...prev, name: event.target.value }))
-                  }
-                  placeholder="Örn: Marmara Çelik Sanayi A.Ş."
-                  className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="customer-name"
+                    className="mb-1.5 block text-sm font-medium text-slate-700"
+                  >
+                    Cari Unvanı <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="customer-name"
+                    type="text"
+                    required
+                    value={formState.name}
+                    onChange={(event) =>
+                      setFormState((prev) => ({ ...prev, name: event.target.value }))
+                    }
+                    placeholder="Örn: Marmara Çelik Sanayi A.Ş."
+                    className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="customer-cari-type"
+                    className="mb-1.5 block text-sm font-medium text-slate-700"
+                  >
+                    Cari Tipi
+                  </label>
+                  <select
+                    id="customer-cari-type"
+                    value={formState.cariType}
+                    onChange={(event) =>
+                      setFormState((prev) => ({
+                        ...prev,
+                        cariType: event.target.value as CustomerType,
+                      }))
+                    }
+                    className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                  >
+                    {CUSTOMER_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {CUSTOMER_TYPE_LABELS[type]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -795,7 +1002,7 @@ export function CustomersPage() {
                   className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                 />
                 <label htmlFor="customer-active" className="text-sm text-slate-700">
-                  Aktif müşteri
+                  Aktif cari
                 </label>
               </div>
 
@@ -843,7 +1050,7 @@ export function CustomersPage() {
                   id="payment-modal-title"
                   className="text-base font-semibold tracking-tight text-slate-900"
                 >
-                  Tahsilat Ekle
+                  {isOutgoingPayment ? 'Ödeme Yap / Borç Öde' : 'Tahsilat Ekle'}
                 </h2>
                 <p className="truncate text-xs text-slate-500">{paymentCustomer.name}</p>
               </div>
@@ -858,10 +1065,62 @@ export function CustomersPage() {
             </div>
 
             <form onSubmit={handlePaymentSubmit} className="space-y-4 px-5 py-4">
+              <div
+                role="group"
+                aria-label="Ödeme yönü"
+                className="grid grid-cols-2 rounded-md border border-slate-200 bg-slate-50 p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    handlePaymentDirectionChange(CustomerPaymentDirection.INCOMING)
+                  }
+                  aria-pressed={!isOutgoingPayment}
+                  className={clsx(
+                    'min-h-[38px] rounded px-3 text-xs font-medium transition-colors duration-150',
+                    !isOutgoingPayment
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                >
+                  Tahsilat Ekle
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handlePaymentDirectionChange(CustomerPaymentDirection.OUTGOING)
+                  }
+                  aria-pressed={isOutgoingPayment}
+                  className={clsx(
+                    'min-h-[38px] rounded px-3 text-xs font-medium transition-colors duration-150',
+                    isOutgoingPayment
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                >
+                  Ödeme Yap / Borç Öde
+                </button>
+              </div>
+
               <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
-                <span className="text-slate-600">Güncel Kalan Alacak</span>
-                <span className="font-semibold tabular-nums text-slate-900">
-                  {formatTry(getRemainingBalance(paymentCustomer))}
+                <span className="text-slate-600">
+                  {activePaymentBalance > 0
+                    ? 'Güncel Bakiye (Alacaklıyız)'
+                    : activePaymentBalance < 0
+                      ? 'Güncel Bakiye (Borçluyuz)'
+                      : 'Güncel Bakiye'}
+                </span>
+                <span
+                  className={clsx(
+                    'font-semibold tabular-nums',
+                    activePaymentBalance > 0
+                      ? 'text-emerald-700'
+                      : activePaymentBalance < 0
+                        ? 'text-red-700'
+                        : 'text-slate-700',
+                  )}
+                >
+                  {formatTry(Math.abs(activePaymentBalance))}
                 </span>
               </div>
 
@@ -876,7 +1135,7 @@ export function CustomersPage() {
 
               <TurkishNumberInput
                 id="payment-amount"
-                label="Tahsilat Tutarı"
+                label={isOutgoingPayment ? 'Ödeme Tutarı' : 'Tahsilat Tutarı'}
                 required
                 suffix="TL"
                 min={0.01}
@@ -928,13 +1187,11 @@ export function CustomersPage() {
                     }
                     className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                   >
-                    {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
-                      (method) => (
-                        <option key={method} value={method}>
-                          {PAYMENT_METHOD_LABELS[method]}
-                        </option>
-                      ),
-                    )}
+                    {paymentMethodOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -975,7 +1232,11 @@ export function CustomersPage() {
                   onChange={(event) =>
                     setPaymentForm((prev) => ({ ...prev, notes: event.target.value }))
                   }
-                  placeholder="Kasım ayı nakliye tahsilatı"
+                  placeholder={
+                    isOutgoingPayment
+                      ? 'Örn: Tedarikçi yakıt / bakım ödemesi'
+                      : 'Örn: Kasım ayı nakliye tahsilatı'
+                  }
                   className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                 />
               </div>
@@ -993,7 +1254,11 @@ export function CustomersPage() {
                   disabled={recordPayment.isPending}
                   className="inline-flex min-h-[44px] items-center rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {recordPayment.isPending ? 'Kaydediliyor...' : 'Tahsilatı Kaydet'}
+                  {recordPayment.isPending
+                    ? 'Kaydediliyor...'
+                    : isOutgoingPayment
+                      ? 'Ödemeyi Kaydet'
+                      : 'Tahsilatı Kaydet'}
                 </button>
               </div>
             </form>
@@ -1018,14 +1283,14 @@ export function CustomersPage() {
               id="delete-customer-title"
               className="text-base font-semibold tracking-tight text-slate-900"
             >
-              Müşteriyi Sil
+              Cariyi Sil
             </h2>
             <p className="mt-2 text-sm text-slate-600">
               <strong className="font-semibold text-slate-900">
                 {deletingCustomer.name}
               </strong>{' '}
-              kaydını silmek istediğinize emin misiniz? Bu müşteriye bağlı tüm güzergahlar,
-              seferler, faturalar ve tahsilat kayıtları da kalıcı olarak silinecektir. Bu
+              kaydını silmek istediğinize emin misiniz? Bu cariye bağlı tüm güzergahlar,
+              seferler, faturalar ve ödeme kayıtları da kalıcı olarak silinecektir. Bu
               işlem geri alınamaz.
             </p>
 

@@ -11,6 +11,11 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  CUSTOMER_PAYMENT_DIRECTIONS,
+  CUSTOMER_PAYMENT_METHODS,
+  CUSTOMER_TYPES,
+  CustomerPaymentDirection,
+  CustomerPaymentMethod,
   createCustomerPaymentSchema,
   createCustomerSchema,
   customerQuerySchema,
@@ -32,16 +37,22 @@ import {
   type UpdateCustomerInput,
 } from './customers.service';
 
-const optionalDateStringSchema = z
-  .string()
-  .trim()
-  .refine((val) => !Number.isNaN(Date.parse(val)), {
-    message: 'Geçerli bir tarih giriniz',
-  })
-  .optional();
-
 const emptyToNull = (val: unknown) =>
   typeof val === 'string' && val.trim() === '' ? null : val;
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const optionalDateStringSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .refine((val) => !Number.isNaN(Date.parse(val)), {
+      message: 'Geçerli bir tarih giriniz',
+    })
+    .optional(),
+);
 
 const optionalNullableString = (max: number) =>
   z.preprocess(emptyToNull, z.string().trim().max(max).nullable().optional());
@@ -51,7 +62,17 @@ const optionalNullableEmail = z.preprocess(
   z.string().trim().email('Geçerli bir e-posta giriniz').nullable().optional(),
 );
 
+const optionalCariType = z.preprocess(
+  emptyToUndefined,
+  z.enum(CUSTOMER_TYPES).optional(),
+);
+
+const customerListQuerySchema = customerQuerySchema.extend({
+  cariType: optionalCariType,
+});
+
 const createCustomerBodySchema = createCustomerSchema.extend({
+  cariType: optionalCariType,
   email: optionalNullableEmail,
   phone: optionalNullableString(30),
   taxOffice: optionalNullableString(120),
@@ -62,6 +83,7 @@ const createCustomerBodySchema = createCustomerSchema.extend({
 });
 
 const updateCustomerBodySchema = updateCustomerSchema.extend({
+  cariType: optionalCariType,
   email: optionalNullableEmail,
   phone: optionalNullableString(30),
   taxOffice: optionalNullableString(120),
@@ -81,6 +103,16 @@ const statementQuerySchema = z.object({
 const recordPaymentBodySchema = createCustomerPaymentSchema
   .omit({ customerId: true })
   .extend({
+    direction: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum(CUSTOMER_PAYMENT_DIRECTIONS)
+        .default(CustomerPaymentDirection.INCOMING),
+    ),
+    paymentMethod: z.preprocess(
+      emptyToUndefined,
+      z.enum(CUSTOMER_PAYMENT_METHODS).default(CustomerPaymentMethod.STANDARD),
+    ),
     note: z.string().trim().max(1000).nullable().optional(),
   });
 
@@ -92,7 +124,8 @@ export class CustomersController {
 
   @Get()
   findAll(
-    @Query(new ZodValidationPipe(customerQuerySchema)) query: CustomerQueryDto,
+    @Query(new ZodValidationPipe(customerListQuerySchema))
+    query: CustomerQueryDto,
   ): Promise<CustomerWithBalance[]> {
     return this.customersService.listWithBalances(query);
   }

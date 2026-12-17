@@ -11,7 +11,9 @@ import {
 import { clsx } from 'clsx';
 import {
   CUSTOMER_PAYMENT_METHOD_LABELS,
+  CUSTOMER_TYPE_LABELS,
   type CustomerPaymentMethod,
+  type CustomerType,
 } from '@aar/shared-domain';
 import {
   AdaptiveDataView,
@@ -66,16 +68,68 @@ function getDefaultDateRange(): { dateFrom: string; dateTo: string } {
   };
 }
 
-function getPaymentMethod(entry: CustomerStatementEntry): CustomerPaymentMethod | null {
-  if ('paymentMethod' in entry) {
-    const method = (
-      entry as CustomerStatementEntry & { paymentMethod?: CustomerPaymentMethod | null }
-    ).paymentMethod;
-    if (method === 'FUEL_OFFSET' || method === 'STANDARD') {
-      return method;
-    }
+const PAYMENT_METHOD_BADGE_STYLES: Record<
+  Exclude<CustomerPaymentMethod, 'STANDARD'>,
+  string
+> = {
+  FUEL_OFFSET: 'border-sky-200 bg-sky-50 text-sky-800',
+  KREDI_KARTI: 'border-violet-200 bg-violet-50 text-violet-800',
+  NAKIT: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  HAVALE_EFT: 'border-slate-200 bg-slate-100 text-slate-700',
+  CARI_MAHSUP: 'border-amber-200 bg-amber-50 text-amber-800',
+};
+
+const CARI_TYPE_BADGE_STYLES: Record<CustomerType, string> = {
+  MUSTERI: 'border-slate-200 bg-slate-100 text-slate-700',
+  TEDARIKCI: 'border-amber-200 bg-amber-50 text-amber-800',
+  MUSTERI_TEDARIKCI: 'border-sky-200 bg-sky-50 text-sky-800',
+};
+
+function getDisplayPaymentMethod(
+  entry: CustomerStatementEntry,
+): Exclude<CustomerPaymentMethod, 'STANDARD'> | null {
+  const method = entry.paymentMethod;
+  if (
+    method === 'FUEL_OFFSET' ||
+    method === 'KREDI_KARTI' ||
+    method === 'NAKIT' ||
+    method === 'HAVALE_EFT' ||
+    method === 'CARI_MAHSUP'
+  ) {
+    return method;
   }
   return null;
+}
+
+function resolveCustomerName(statement: CustomerStatement): string {
+  const trimmed = statement.customerName.trim();
+  return trimmed.length > 0 ? trimmed : 'Cari Hesap';
+}
+
+function getBalanceStatus(balance: number): {
+  label: string;
+  badgeClass: string;
+  valueClass: string;
+} {
+  if (balance > 0) {
+    return {
+      label: 'Alacaklıyız',
+      badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+      valueClass: 'text-emerald-700',
+    };
+  }
+  if (balance < 0) {
+    return {
+      label: 'Borçluyuz',
+      badgeClass: 'border-red-200 bg-red-50 text-red-800',
+      valueClass: 'text-red-700',
+    };
+  }
+  return {
+    label: 'Dengede',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-600',
+    valueClass: 'text-slate-900',
+  };
 }
 
 const ENTRY_TYPE_META: Record<
@@ -94,6 +148,14 @@ const ENTRY_TYPE_META: Record<
     label: 'Tahsilat',
     className: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   },
+  EXPENSE: {
+    label: 'Gider / Alış',
+    className: 'border-rose-200 bg-rose-50 text-rose-800',
+  },
+  OUTGOING_PAYMENT: {
+    label: 'Ödeme',
+    className: 'border-sky-200 bg-sky-50 text-sky-800',
+  },
 };
 
 function buildStatementShareText(
@@ -101,9 +163,13 @@ function buildStatementShareText(
   dateFrom: string,
   dateTo: string,
 ): string {
+  const customerName = resolveCustomerName(statement);
+  const cariTypeLabel = CUSTOMER_TYPE_LABELS[statement.cariType] ?? statement.cariType;
+  const balanceStatus = getBalanceStatus(statement.closingBalance);
+
   const lines: string[] = [
     `AAR Lojistik - Cari Hesap Ekstresi`,
-    `Müşteri: ${statement.customerName}`,
+    `Cari: ${customerName} (${cariTypeLabel})`,
   ];
 
   if (statement.taxNumber) {
@@ -118,13 +184,15 @@ function buildStatementShareText(
     `Devir Bakiye: ${formatTry(statement.openingBalance)}`,
     `Toplam Borç: ${formatTry(statement.totalDebit)}`,
     `Toplam Alacak: ${formatTry(statement.totalCredit)}`,
-    `Kalan Bakiye: ${formatTry(statement.closingBalance)}`,
+    `Kalan Bakiye: ${formatTry(statement.closingBalance)} (${balanceStatus.label})`,
     '',
     'Hareketler:',
   );
 
   for (const entry of statement.entries) {
     const typeLabel = entry.entryType ? ENTRY_TYPE_META[entry.entryType].label : 'Hareket';
+    const paymentMethod = getDisplayPaymentMethod(entry);
+    const methodPart = paymentMethod ? ` [${CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]}]` : '';
     const docPart = entry.documentNo ? ` [${entry.documentNo}]` : '';
     const platePart = entry.vehiclePlate ? ` (${entry.vehiclePlate})` : '';
     const movement =
@@ -132,7 +200,7 @@ function buildStatementShareText(
         ? `Borç: ${formatTry(entry.debit)}`
         : `Alacak: ${formatTry(entry.credit)}`;
     lines.push(
-      `${formatDateTr(entry.date)} | ${typeLabel}${docPart}${platePart} | ${entry.description} | ${movement} | Bakiye: ${formatTry(entry.balance)}`,
+      `${formatDateTr(entry.date)} | ${typeLabel}${methodPart}${docPart}${platePart} | ${entry.description} | ${movement} | Bakiye: ${formatTry(entry.balance)}`,
     );
   }
 
@@ -144,8 +212,9 @@ function createStatementPdfBlob(
   dateFrom: string,
   dateTo: string,
 ): Blob {
+  const customerName = resolveCustomerName(statement);
   return generateCustomerStatementPdf({
-    customerName: statement.customerName,
+    customerName,
     taxNumber: statement.taxNumber ?? undefined,
     periodStart: dateFrom || statement.periodStart,
     periodEnd: dateTo || statement.periodEnd,
@@ -154,15 +223,23 @@ function createStatementPdfBlob(
     totalCredit: statement.totalCredit,
     closingBalance: statement.closingBalance,
     currency: 'TRY',
-    entries: statement.entries.map((entry) => ({
-      date: formatDateTr(entry.date),
-      documentNo: entry.documentNo,
-      vehiclePlate: entry.vehiclePlate,
-      description: entry.description,
-      debit: entry.debit,
-      credit: entry.credit,
-      balance: entry.balance,
-    })),
+    entries: statement.entries.map((entry) => {
+      const typeLabel = entry.entryType ? ENTRY_TYPE_META[entry.entryType].label : null;
+      const paymentMethod = getDisplayPaymentMethod(entry);
+      const methodLabel = paymentMethod ? CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod] : null;
+      const prefix = [typeLabel, methodLabel].filter(Boolean).join(' · ');
+      const description = prefix ? `[${prefix}] ${entry.description}` : entry.description;
+
+      return {
+        date: formatDateTr(entry.date),
+        documentNo: entry.documentNo,
+        vehiclePlate: entry.vehiclePlate,
+        description,
+        debit: entry.debit,
+        credit: entry.credit,
+        balance: entry.balance,
+      };
+    }),
   });
 }
 
@@ -212,8 +289,9 @@ export function CustomerStatementPage() {
     if (!statement) {
       return;
     }
+    const customerName = resolveCustomerName(statement);
     const blob = createStatementPdfBlob(statement, dateFrom, dateTo);
-    const fileName = `ekstre-${statement.customerName}`;
+    const fileName = `ekstre-${customerName}`;
     downloadPdfBlob(blob, fileName);
   };
 
@@ -224,7 +302,8 @@ export function CustomerStatementPage() {
     setIsSharing(true);
     setShareFeedback(null);
     try {
-      const title = `${statement.customerName} - Cari Hesap Ekstresi`;
+      const customerName = resolveCustomerName(statement);
+      const title = `${customerName} - Cari Hesap Ekstresi`;
       const text = buildStatementShareText(statement, dateFrom, dateTo);
       const pdfBlob =
         text.length > WHATSAPP_TEXT_LIMIT
@@ -235,7 +314,7 @@ export function CustomerStatementPage() {
         title,
         text,
         pdfBlob,
-        fileName: `ekstre-${statement.customerName}`,
+        fileName: `ekstre-${customerName}`,
       });
 
       if (result.usedPdfFallback) {
@@ -284,14 +363,19 @@ export function CustomerStatementPage() {
         header: 'Açıklama',
         isPrimary: true,
         render: (entry) => {
-          const isFuelOffset = getPaymentMethod(entry) === 'FUEL_OFFSET';
+          const paymentMethod = getDisplayPaymentMethod(entry);
           return (
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <p className="truncate font-medium text-slate-900">{entry.description}</p>
-                {isFuelOffset && (
-                  <span className="inline-flex shrink-0 items-center rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
-                    {CUSTOMER_PAYMENT_METHOD_LABELS.FUEL_OFFSET}
+                {paymentMethod && (
+                  <span
+                    className={clsx(
+                      'inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-xs font-medium',
+                      PAYMENT_METHOD_BADGE_STYLES[paymentMethod],
+                    )}
+                  >
+                    {CUSTOMER_PAYMENT_METHOD_LABELS[paymentMethod]}
                   </span>
                 )}
               </div>
@@ -328,7 +412,7 @@ export function CustomerStatementPage() {
       },
       {
         key: 'balance',
-        header: 'Bakiye',
+        header: 'Bakiye (₺)',
         align: 'right',
         isSecondary: true,
         sortValue: (entry) => entry.balance,
@@ -336,7 +420,11 @@ export function CustomerStatementPage() {
           <span
             className={clsx(
               'font-semibold tabular-nums',
-              entry.balance > 0 ? 'text-red-700' : 'text-slate-900',
+              entry.balance < 0
+                ? 'text-red-700'
+                : entry.balance > 0
+                  ? 'text-emerald-700'
+                  : 'text-slate-900',
             )}
           >
             {formatTry(entry.balance)}
@@ -379,11 +467,37 @@ export function CustomerStatementPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Müşteriler
           </Link>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-            {statement ? `${statement.customerName} — Cari Ekstre` : 'Cari Hesap Ekstresi'}
-          </h1>
-          {statement?.taxNumber && (
-            <p className="text-xs text-slate-500">Vergi No: {statement.taxNumber}</p>
+          {statementQuery.isLoading ? (
+            <div
+              aria-label="Cari bilgisi yükleniyor"
+              className="flex flex-col gap-1.5 py-0.5"
+            >
+              <div className="h-7 w-64 animate-pulse rounded-md bg-slate-200" />
+              <div className="h-3.5 w-36 animate-pulse rounded bg-slate-100" />
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+                  {statement
+                    ? `${resolveCustomerName(statement)} — Cari Ekstre`
+                    : 'Cari Hesap Ekstresi'}
+                </h1>
+                {statement && (
+                  <span
+                    className={clsx(
+                      'inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium',
+                      CARI_TYPE_BADGE_STYLES[statement.cariType],
+                    )}
+                  >
+                    {CUSTOMER_TYPE_LABELS[statement.cariType]}
+                  </span>
+                )}
+              </div>
+              {statement?.taxNumber && (
+                <p className="text-xs text-slate-500">Vergi No: {statement.taxNumber}</p>
+              )}
+            </>
           )}
         </div>
 
@@ -548,15 +662,27 @@ export function CustomerStatementPage() {
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Kalan Bakiye
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Kalan Bakiye
+                </p>
+                {!statementQuery.isLoading && statement && (
+                  <span
+                    className={clsx(
+                      'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium',
+                      getBalanceStatus(statement.closingBalance).badgeClass,
+                    )}
+                  >
+                    {getBalanceStatus(statement.closingBalance).label}
+                  </span>
+                )}
+              </div>
               <p
                 className={clsx(
                   'mt-1 text-lg font-semibold tabular-nums',
-                  (statement?.closingBalance ?? 0) > 0
-                    ? 'text-red-700'
-                    : 'text-slate-900',
+                  statementQuery.isLoading || !statement
+                    ? 'text-slate-900'
+                    : getBalanceStatus(statement.closingBalance).valueClass,
                 )}
               >
                 {statementQuery.isLoading

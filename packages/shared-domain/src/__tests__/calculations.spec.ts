@@ -5,6 +5,7 @@ import {
   DEFAULT_WITHHOLD_RATE,
   WITHHOLD_THRESHOLD,
   calculateCustomerBalance,
+  calculateCustomerBalanceBreakdown,
   calculateDriverBalance,
   calculateExpenseNet,
   calculateFreightAndVat,
@@ -280,6 +281,95 @@ describe('calculateCustomerBalance', () => {
       }),
       -2500.5,
     );
+  });
+
+  it('produces a negative payable (Borçluyuz) balance from supplierExpenses and settles it with outgoingPayments', () => {
+    const unpaidSupplierBalance = calculateCustomerBalance({
+      invoicesNet: 0,
+      completedUninvoicedTripsNet: 0,
+      payments: 0,
+      supplierExpenses: [18500.45, '6499.55'],
+    });
+    assert.equal(unpaidSupplierBalance, -25000);
+
+    const partiallyPaidSupplierBalance = calculateCustomerBalance({
+      invoicesNet: 0,
+      completedUninvoicedTripsNet: 0,
+      payments: 0,
+      supplierExpenses: [18500.45, '6499.55'],
+      outgoingPayments: [10000, new Decimal('5000.25')],
+    });
+    assert.equal(partiallyPaidSupplierBalance, -9999.75);
+
+    const settledSupplierBalance = calculateCustomerBalance({
+      invoicesNet: 0,
+      completedUninvoicedTripsNet: 0,
+      payments: 0,
+      supplierExpenses: [25000],
+      outgoingPayments: [25000],
+    });
+    assert.equal(settledSupplierBalance, 0);
+  });
+
+  it('matches calculateCustomerBalanceBreakdown when optional supplier fields are omitted or empty', () => {
+    const omitted = calculateCustomerBalanceBreakdown({
+      invoicesNet: 48500.5,
+      completedUninvoicedTripsNet: 12000.25,
+      payments: 30000.75,
+    });
+
+    assert.deepEqual(omitted, {
+      invoicesNet: 48500.5,
+      completedUninvoicedTripsNet: 12000.25,
+      paymentsTotal: 30000.75,
+      supplierExpensesTotal: 0,
+      outgoingPaymentsTotal: 0,
+      fuelOffsetsTotal: 0,
+      balance: 30500,
+    });
+
+    const emptyArrays = calculateCustomerBalanceBreakdown({
+      invoicesNet: 48500.5,
+      completedUninvoicedTripsNet: 12000.25,
+      payments: 30000.75,
+      supplierExpenses: [],
+      outgoingPayments: [],
+      fuelOffsets: [],
+    });
+
+    assert.deepEqual(emptyArrays, omitted);
+    assert.equal(
+      calculateCustomerBalance({
+        invoicesNet: 48500.5,
+        completedUninvoicedTripsNet: 12000.25,
+        payments: 30000.75,
+      }),
+      omitted.balance,
+    );
+  });
+
+  it('computes full breakdown across invoices, uninvoiced trips, payments, supplierExpenses, outgoingPayments, and fuelOffsets', () => {
+    const input = {
+      invoicesNet: '30000.105',
+      completedUninvoicedTripsNet: new Decimal('12000.40'),
+      payments: 15000,
+      supplierExpenses: [18000.25, '4500.25'],
+      outgoingPayments: [8000, '2500.50'],
+      fuelOffsets: [6000, new Decimal('1500.25')],
+    };
+
+    const breakdown = calculateCustomerBalanceBreakdown(input);
+
+    assert.deepEqual(breakdown, {
+      invoicesNet: 30000.11,
+      completedUninvoicedTripsNet: 12000.4,
+      paymentsTotal: 15000,
+      supplierExpensesTotal: 22500.5,
+      outgoingPaymentsTotal: 10500.5,
+      fuelOffsetsTotal: 7500.25,
+      balance: 7500.26,
+    });
+    assert.equal(calculateCustomerBalance(input), breakdown.balance);
   });
 });
 
