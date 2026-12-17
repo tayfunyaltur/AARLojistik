@@ -8,11 +8,15 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
+  CariType,
   CreateExpenseDto,
   ExpenseCategory,
   ExpenseDocType,
+  ExpensePaymentMethod,
+  ExpensePaymentStatus,
   ExpenseQueryDto,
   ExpenseType,
+  MarkExpensePaidDto,
   UpdateExpenseDto,
 } from '@aar/shared-domain';
 import {
@@ -38,6 +42,12 @@ export interface ExpenseDriverRef {
   name?: string;
 }
 
+export interface ExpenseCariRef {
+  id: string;
+  name: string;
+  cariType?: CariType;
+}
+
 export interface ExpenseRecord {
   id: string;
   expenseDate: string;
@@ -59,6 +69,12 @@ export interface ExpenseRecord {
   vendorName?: string | null;
   firmName?: string | null;
   description?: string | null;
+  paymentStatus?: ExpensePaymentStatus;
+  paymentMethod?: ExpensePaymentMethod | null;
+  cariId?: string | null;
+  cari?: ExpenseCariRef | null;
+  paidAt?: string | null;
+  autoSource?: string | null;
   createdById?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -80,6 +96,10 @@ export interface UpdateExpenseVariables {
   id: string;
   payload: UpdateExpenseDto;
 }
+
+export type MarkExpensePaidVariables =
+  | ({ id: string } & MarkExpensePaidDto)
+  | { id: string; payload: MarkExpensePaidDto };
 
 interface RawExpenseListEnvelope {
   items?: ExpenseRecord[];
@@ -139,6 +159,17 @@ export const expenseKeys = {
     [...expenseKeys.lists(), filters ?? {}] as const,
 };
 
+async function invalidateExpenseDependents(
+  queryClient: ReturnType<typeof useQueryClient>,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ['customers'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    queryClient.invalidateQueries({ queryKey: ['reports'] }),
+  ]);
+}
+
 export function useExpenses(
   filters?: ExpenseFilters,
   options?: Omit<
@@ -187,10 +218,7 @@ export function useCreateExpense(
     },
     ...options,
     onSuccess: async (data, variables, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
@@ -215,10 +243,40 @@ export function useUpdateExpense(
     },
     ...options,
     onSuccess: async (data, variables, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
+      await options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useMarkExpensePaid(
+  options?: UseMutationOptions<ExpenseRecord, ApiError, MarkExpensePaidVariables>,
+): UseMutationResult<ExpenseRecord, ApiError, MarkExpensePaidVariables> {
+  const queryClient = useQueryClient();
+
+  return useMutation<ExpenseRecord, ApiError, MarkExpensePaidVariables>({
+    mutationFn: async (variables) => {
+      try {
+        const body: MarkExpensePaidDto =
+          'payload' in variables
+            ? variables.payload
+            : {
+                paymentMethod: variables.paymentMethod,
+                ...(variables.paidAt !== undefined ? { paidAt: variables.paidAt } : {}),
+                ...(variables.note !== undefined ? { note: variables.note } : {}),
+              };
+        const response = await apiClient.patch<ExpenseRecord>(
+          `/expenses/${variables.id}/pay`,
+          body,
+        );
+        return response.data;
+      } catch (error: unknown) {
+        throw normalizeApiError(error);
+      }
+    },
+    ...options,
+    onSuccess: async (data, variables, onMutateResult, context) => {
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
@@ -239,10 +297,7 @@ export function useDeleteExpense(
     },
     ...options,
     onSuccess: async (data, id, onMutateResult, context) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: expenseKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['reports'] }),
-      ]);
+      await invalidateExpenseDependents(queryClient);
       await options?.onSuccess?.(data, id, onMutateResult, context);
     },
   });

@@ -43,6 +43,11 @@ export interface TripRecord {
   withholdAmount?: number;
   netCollectible?: number;
   driverBonus?: number | null;
+  fuelAmount?: number | null;
+  fuelCariId?: string | null;
+  fuelCariName?: string | null;
+  fuelReceiptNo?: string | null;
+  fuelIsInvoiced?: boolean;
   status: TripStatus;
   invoiceId?: string | null;
   invoice?: { id: string; invoiceNo?: string } | null;
