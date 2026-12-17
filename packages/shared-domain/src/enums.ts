@@ -230,3 +230,82 @@ export const WITHHOLD_MODE_LABELS: Record<WithholdMode, string> = {
 
 export const VAT_RATES = [0, 1, 10, 20] as const;
 export type VatRate = (typeof VAT_RATES)[number];
+
+export const CariType = {
+  MUSTERI: 'MUSTERI',
+  TEDARIKCI: 'TEDARIKCI',
+  MUSTERI_TEDARIKCI: 'MUSTERI_TEDARIKCI',
+} as const;
+export type CariType = (typeof CariType)[keyof typeof CariType];
+
+export const CARI_TYPES = [
+  CariType.MUSTERI,
+  CariType.TEDARIKCI,
+  CariType.MUSTERI_TEDARIKCI,
+] as const;
+
+export const CARI_TYPE_LABELS: Record<CariType, string> = {
+  MUSTERI: 'Müşteri',
+  TEDARIKCI: 'Tedarikçi',
+  MUSTERI_TEDARIKCI: 'Müşteri / Tedarikçi',
+};
+
+export const CustomerPaymentDirection = {
+  INCOMING: 'INCOMING',
+  OUTGOING: 'OUTGOING',
+} as const;
+export type CustomerPaymentDirection =
+  (typeof CustomerPaymentDirection)[keyof typeof CustomerPaymentDirection];
+
+export const CUSTOMER_PAYMENT_DIRECTIONS = [
+  CustomerPaymentDirection.INCOMING,
+  CustomerPaymentDirection.OUTGOING,
+] as const;
+
+export const CUSTOMER_PAYMENT_DIRECTION_LABELS: Record<
+  CustomerPaymentDirection,
+  string
+> = {
+  INCOMING: 'Tahsilat',
+  OUTGOING: 'Ödeme',
+};
+
+export const ExpensePaymentStatus = {
+  ODENDI: 'ODENDI',
+  ODENMEDI: 'ODENMEDI',
+} as const;
+export type ExpensePaymentStatus =
+  (typeof ExpensePaymentStatus)[keyof typeof ExpensePaymentStatus];
+
+export const EXPENSE_PAYMENT_STATUSES = [
+  ExpensePaymentStatus.ODENDI,
+  ExpensePaymentStatus.ODENMEDI,
+] as const;
+
+export const EXPENSE_PAYMENT_STATUS_LABELS: Record<ExpensePaymentStatus, string> = {
+  ODENDI: 'Ödendi',
+  ODENMEDI: 'Ödenmedi (Açık Hesap)',
+};
+
+export const ExpensePaymentMethod = {
+  NAKIT: 'NAKIT',
+  KREDI_KARTI: 'KREDI_KARTI',
+  HAVALE_EFT: 'HAVALE_EFT',
+  CARI_MAHSUP: 'CARI_MAHSUP',
+} as const;
+export type ExpensePaymentMethod =
+  (typeof ExpensePaymentMethod)[keyof typeof ExpensePaymentMethod];
+
+export const EXPENSE_PAYMENT_METHODS = [
+  ExpensePaymentMethod.NAKIT,
+  ExpensePaymentMethod.KREDI_KARTI,
+  ExpensePaymentMethod.HAVALE_EFT,
+  ExpensePaymentMethod.CARI_MAHSUP,
+] as const;
+
+export const EXPENSE_PAYMENT_METHOD_LABELS: Record<ExpensePaymentMethod, string> = {
+  NAKIT: 'Nakit',
+  KREDI_KARTI: 'Kredi Kartı',
+  HAVALE_EFT: 'Havale / EFT',
+  CARI_MAHSUP: 'Cari Mahsup',
+};

@@ -1,8 +1,12 @@
 import { z } from 'zod';
 import {
+  CUSTOMER_PAYMENT_DIRECTIONS,
+  CustomerPaymentDirection,
   DRIVER_LEDGER_TYPES,
   EXPENSE_CATEGORIES,
   EXPENSE_DOC_TYPES,
+  EXPENSE_PAYMENT_METHODS,
+  EXPENSE_PAYMENT_STATUSES,
   EXPENSE_TYPES,
   ExpenseDocType,
   INVOICE_PAYMENT_STATUSES,
@@ -62,8 +66,21 @@ export const createCustomerPaymentSchema = z.object({
   invoiceId: z.string().min(1).nullable().optional(),
   paymentDate: dateStringSchema,
   amount: z.number().positive('Ödeme tutarı sıfırdan büyük olmalıdır'),
-  paymentMethod: z.enum(['BANK_TRANSFER', 'CASH', 'CHECK', 'PROMISSORY_NOTE', 'OTHER']).default('BANK_TRANSFER'),
+  direction: z
+    .enum(CUSTOMER_PAYMENT_DIRECTIONS)
+    .default(CustomerPaymentDirection.INCOMING),
+  paymentMethod: z
+    .enum([
+      ...EXPENSE_PAYMENT_METHODS,
+      'BANK_TRANSFER',
+      'CASH',
+      'CHECK',
+      'PROMISSORY_NOTE',
+      'OTHER',
+    ])
+    .default('HAVALE_EFT'),
   referenceNo: z.string().trim().max(100).nullable().optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 export type CreateCustomerPaymentDto = z.infer<typeof createCustomerPaymentSchema>;
@@ -74,6 +91,7 @@ export type UpdateCustomerPaymentDto = z.infer<typeof updateCustomerPaymentSchem
 export const customerPaymentQuerySchema = z.object({
   customerId: z.string().min(1).optional(),
   invoiceId: z.string().min(1).optional(),
+  direction: z.enum(CUSTOMER_PAYMENT_DIRECTIONS).optional(),
   dateFrom: dateStringSchema.optional(),
   dateTo: dateStringSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -94,17 +112,32 @@ export const createExpenseSchema = z.object({
   documentNo: z.string().trim().max(80).nullable().optional(),
   vendorName: z.string().trim().max(160).nullable().optional(),
   description: z.string().trim().max(1000).nullable().optional(),
+  paymentStatus: z.enum(EXPENSE_PAYMENT_STATUSES).optional(),
+  paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS).nullable().optional(),
+  cariId: z.string().uuid().nullable().optional(),
+  paidAt: dateStringSchema.nullable().optional(),
+  autoCreateSupplierCari: z.boolean().optional(),
 });
 export type CreateExpenseDto = z.infer<typeof createExpenseSchema>;
 
 export const updateExpenseSchema = createExpenseSchema.partial();
 export type UpdateExpenseDto = z.infer<typeof updateExpenseSchema>;
 
+export const markExpensePaidSchema = z.object({
+  paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS),
+  paidAt: dateStringSchema.nullable().optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
+});
+export type MarkExpensePaidDto = z.infer<typeof markExpensePaidSchema>;
+
 export const expenseQuerySchema = z.object({
   search: z.string().trim().optional(),
   type: z.enum(EXPENSE_TYPES).optional(),
   category: z.enum(EXPENSE_CATEGORIES).optional(),
   docType: z.enum(EXPENSE_DOC_TYPES).optional(),
+  paymentStatus: z.enum(EXPENSE_PAYMENT_STATUSES).optional(),
+  paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS).optional(),
+  cariId: z.string().uuid().optional(),
   vehicleId: z.string().min(1).optional(),
   tripId: z.string().min(1).optional(),
   driverId: z.string().min(1).optional(),

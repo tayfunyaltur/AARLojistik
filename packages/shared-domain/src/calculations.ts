@@ -143,17 +143,77 @@ export function calculateDriverBalance(
   return round2(earnings.minus(outflows)).toNumber();
 }
 
+function sumNumericInputs(values?: ReadonlyArray<NumericInput>): Decimal {
+  if (!values || values.length === 0) {
+    return ZERO;
+  }
+  return values.reduce<Decimal>((acc, value) => acc.plus(toDec(value)), ZERO);
+}
+
 export interface CustomerBalanceInput {
   invoicesNet: NumericInput;
   completedUninvoicedTripsNet: NumericInput;
   payments: NumericInput;
+  supplierExpenses?: ReadonlyArray<NumericInput>;
+  outgoingPayments?: ReadonlyArray<NumericInput>;
+  fuelOffsets?: ReadonlyArray<NumericInput>;
+}
+
+export interface CustomerBalanceBreakdown {
+  invoicesNet: number;
+  completedUninvoicedTripsNet: number;
+  paymentsTotal: number;
+  outgoingPaymentsTotal: number;
+  supplierExpensesTotal: number;
+  fuelOffsetsTotal: number;
+  balance: number;
+  remainingReceivable: number;
+  remainingPayable: number;
+}
+
+export function calculateCustomerBalanceBreakdown(
+  input: CustomerBalanceInput,
+): CustomerBalanceBreakdown {
+  const invoicesNet = round2(toDec(input.invoicesNet));
+  const completedUninvoicedTripsNet = round2(
+    toDec(input.completedUninvoicedTripsNet),
+  );
+  const paymentsTotal = round2(toDec(input.payments));
+  const outgoingPaymentsTotal = round2(
+    sumNumericInputs(input.outgoingPayments),
+  );
+  const supplierExpensesTotal = round2(
+    sumNumericInputs(input.supplierExpenses),
+  );
+  const fuelOffsetsTotal = round2(sumNumericInputs(input.fuelOffsets));
+
+  const balance = round2(
+    invoicesNet
+      .plus(completedUninvoicedTripsNet)
+      .plus(outgoingPaymentsTotal)
+      .minus(paymentsTotal)
+      .minus(supplierExpensesTotal)
+      .minus(fuelOffsetsTotal),
+  );
+
+  const remainingReceivable = Decimal.max(ZERO, balance);
+  const remainingPayable = Decimal.max(ZERO, balance.negated());
+
+  return {
+    invoicesNet: invoicesNet.toNumber(),
+    completedUninvoicedTripsNet: completedUninvoicedTripsNet.toNumber(),
+    paymentsTotal: paymentsTotal.toNumber(),
+    outgoingPaymentsTotal: outgoingPaymentsTotal.toNumber(),
+    supplierExpensesTotal: supplierExpensesTotal.toNumber(),
+    fuelOffsetsTotal: fuelOffsetsTotal.toNumber(),
+    balance: balance.toNumber(),
+    remainingReceivable: remainingReceivable.toNumber(),
+    remainingPayable: remainingPayable.toNumber(),
+  };
 }
 
 export function calculateCustomerBalance(input: CustomerBalanceInput): number {
-  const total = toDec(input.invoicesNet)
-    .plus(toDec(input.completedUninvoicedTripsNet))
-    .minus(toDec(input.payments));
-  return round2(total).toNumber();
+  return calculateCustomerBalanceBreakdown(input).balance;
 }
 
 export type VehicleEarningsMode = 'full' | 'trip';
