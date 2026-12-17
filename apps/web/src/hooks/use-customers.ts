@@ -6,8 +6,10 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
+  CariType,
   CreateCustomerDto,
   CreateCustomerPaymentDto,
+  CustomerPaymentDirection,
   CustomerQueryDto,
   UpdateCustomerDto,
   VatRate,
@@ -18,6 +20,7 @@ import { apiClient, normalizeApiError, type ApiError } from '../lib/api-client';
 export interface CustomerRecord {
   id: string;
   name: string;
+  cariType?: CariType;
   taxInfo?: string | null;
   taxOffice?: string | null;
   taxNumber?: string | null;
@@ -31,6 +34,10 @@ export interface CustomerRecord {
   notes?: string | null;
   isActive?: boolean;
   balance?: number;
+  totalDebit?: number;
+  totalCredit?: number;
+  remainingReceivable?: number;
+  remainingPayable?: number;
   totalInvoiced?: number;
   totalPaid?: number;
   uninvoicedTripsTotal?: number;
@@ -50,13 +57,22 @@ export interface CustomerStatementRange {
   dateTo?: string;
 }
 
+export type CustomerStatementEntryType =
+  | 'INVOICE'
+  | 'TRIP'
+  | 'PAYMENT'
+  | 'FUEL_OFFSET'
+  | 'SUPPLIER_EXPENSE'
+  | 'OUTGOING_PAYMENT';
+
 export interface CustomerStatementEntry {
   id?: string;
   date: string;
-  entryType?: 'INVOICE' | 'TRIP' | 'PAYMENT';
+  entryType?: CustomerStatementEntryType;
   description: string;
   documentNo?: string;
   vehiclePlate?: string;
+  paymentMethod?: string | null;
   debit: number;
   credit: number;
   balance: number;
@@ -65,6 +81,7 @@ export interface CustomerStatementEntry {
 export interface CustomerStatement {
   customerId: string;
   customerName: string;
+  cariType?: CariType;
   taxNumber?: string | null;
   periodStart?: string;
   periodEnd?: string;
@@ -72,6 +89,8 @@ export interface CustomerStatement {
   totalDebit: number;
   totalCredit: number;
   closingBalance: number;
+  remainingReceivable?: number;
+  remainingPayable?: number;
   entries: CustomerStatementEntry[];
 }
 
@@ -81,11 +100,21 @@ export interface CustomerPaymentRecord {
   invoiceId?: string | null;
   paymentDate: string;
   amount: number;
+  direction?: CustomerPaymentDirection;
   paymentMethod: CreateCustomerPaymentDto['paymentMethod'];
   referenceNo?: string | null;
+  note?: string | null;
   notes?: string | null;
   createdAt?: string;
 }
+
+export type RecordCustomerPaymentInput = Omit<
+  CreateCustomerPaymentDto,
+  'direction' | 'paymentMethod'
+> & {
+  direction?: CustomerPaymentDirection;
+  paymentMethod?: CreateCustomerPaymentDto['paymentMethod'];
+};
 
 export interface DeleteCustomerPaymentVariables {
   customerId: string;
@@ -104,6 +133,84 @@ function extractCustomers(payload: CustomersResponsePayload): CustomerRecord[] {
   return 'items' in payload ? payload.items : payload.data;
 }
 
+interface RawCustomerStatementEntry {
+  id?: string;
+  date: string;
+  entryType?: CustomerStatementEntryType;
+  type?: CustomerStatementEntryType;
+  description: string;
+  documentNo?: string | null;
+  referenceNo?: string | null;
+  vehiclePlate?: string | null;
+  paymentMethod?: string | null;
+  debit?: number | null;
+  credit?: number | null;
+  balance?: number | null;
+  runningBalance?: number | null;
+}
+
+interface RawCustomerStatementCustomer {
+  id?: string;
+  name?: string;
+  cariType?: CariType;
+  taxNumber?: string | null;
+  taxInfo?: string | null;
+}
+
+interface RawCustomerStatementResponse {
+  customerId?: string;
+  customerName?: string;
+  cariType?: CariType;
+  taxNumber?: string | null;
+  customer?: RawCustomerStatementCustomer | null;
+  periodStart?: string;
+  periodEnd?: string;
+  openingBalance?: number | null;
+  totalDebit?: number | null;
+  totalCredit?: number | null;
+  closingBalance?: number | null;
+  balance?: number | null;
+  remainingReceivable?: number | null;
+  remainingPayable?: number | null;
+  entries?: RawCustomerStatementEntry[] | null;
+  rows?: RawCustomerStatementEntry[] | null;
+}
+
+function normalizeCustomerStatement(
+  data: RawCustomerStatementResponse,
+  fallbackId: string,
+): CustomerStatement {
+  const rawEntries = data.entries ?? data.rows ?? [];
+  const entries: CustomerStatementEntry[] = rawEntries.map((row) => ({
+    id: row.id,
+    date: row.date,
+    entryType: row.entryType ?? row.type,
+    description: row.description,
+    documentNo: row.documentNo ?? row.referenceNo ?? undefined,
+    vehiclePlate: row.vehiclePlate ?? undefined,
+    paymentMethod: row.paymentMethod ?? undefined,
+    debit: row.debit ?? 0,
+    credit: row.credit ?? 0,
+    balance: row.balance ?? row.runningBalance ?? 0,
+  }));
+
+  return {
+    customerId: data.customerId ?? data.customer?.id ?? fallbackId,
+    customerName: data.customerName ?? data.customer?.name ?? '',
+    cariType: data.cariType ?? data.customer?.cariType,
+    taxNumber: data.taxNumber ?? data.customer?.taxInfo ?? data.customer?.taxNumber ?? null,
+    periodStart: data.periodStart,
+    periodEnd: data.periodEnd,
+    openingBalance: data.openingBalance ?? 0,
+    totalDebit: data.totalDebit ?? 0,
+    totalCredit: data.totalCredit ?? 0,
+    closingBalance: data.closingBalance ?? data.balance ?? 0,
+    remainingReceivable: data.remainingReceivable ?? undefined,
+    remainingPayable: data.remainingPayable ?? undefined,
+    entries,
+  };
+}
+
 function buildCustomerParams(
   filters?: CustomerFilters,
 ): Record<string, string | number | boolean> {
@@ -113,6 +220,9 @@ function buildCustomerParams(
   }
   if (filters.search) {
     params.search = filters.search;
+  }
+  if (filters.cariType) {
+    params.cariType = filters.cariType;
   }
   if (filters.isActive !== undefined) {
     params.isActive = filters.isActive;
@@ -169,6 +279,7 @@ async function invalidatePaymentDependents(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: customerKeys.all }),
     queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+    queryClient.invalidateQueries({ queryKey: ['expenses'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
     queryClient.invalidateQueries({ queryKey: ['reports'] }),
   ]);
@@ -263,11 +374,14 @@ export function useCustomerStatement(
     enabled: Boolean(id),
     queryFn: async ({ signal }) => {
       try {
-        const response = await apiClient.get<CustomerStatement>(`/customers/${id}/statement`, {
-          params: buildStatementParams(range),
-          signal,
-        });
-        return response.data;
+        const response = await apiClient.get<RawCustomerStatementResponse>(
+          `/customers/${id}/statement`,
+          {
+            params: buildStatementParams(range),
+            signal,
+          },
+        );
+        return normalizeCustomerStatement(response.data, id ?? '');
       } catch (error: unknown) {
         throw normalizeApiError(error);
       }
@@ -278,11 +392,11 @@ export function useCustomerStatement(
 export function useRecordCustomerPayment(): UseMutationResult<
   CustomerPaymentRecord,
   ApiError,
-  CreateCustomerPaymentDto
+  RecordCustomerPaymentInput
 > {
   const queryClient = useQueryClient();
 
-  return useMutation<CustomerPaymentRecord, ApiError, CreateCustomerPaymentDto>({
+  return useMutation<CustomerPaymentRecord, ApiError, RecordCustomerPaymentInput>({
     mutationFn: async (payload) => {
       try {
         const response = await apiClient.post<CustomerPaymentRecord>(
