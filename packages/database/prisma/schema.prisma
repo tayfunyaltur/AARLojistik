@@ -76,6 +76,37 @@ enum DriverLedgerType {
   @@map("driver_ledger_type")
 }
 
+enum CustomerType {
+  MUSTERI
+  TEDARIKCI
+  MUSTERI_TEDARIKCI
+
+  @@map("customer_type")
+}
+
+enum CustomerPaymentDirection {
+  INCOMING
+  OUTGOING
+
+  @@map("customer_payment_direction")
+}
+
+enum CustomerPaymentMethod {
+  NAKIT
+  KREDI_KARTI
+  HAVALE_EFT
+  CARI_MAHSUP
+
+  @@map("customer_payment_method")
+}
+
+enum ExpensePaymentStatus {
+  ODENDI
+  ODENMEDI
+
+  @@map("expense_payment_status")
+}
+
 model User {
   id           String    @id @default(uuid()) @db.Uuid
   username     String    @unique @db.VarChar(50)
@@ -111,22 +142,26 @@ model TripSequence {
 }
 
 model Customer {
-  id             String   @id @default(uuid()) @db.Uuid
-  name           String   @db.VarChar(160)
-  normalizedName String   @unique @map("normalized_name") @db.VarChar(160)
-  phone          String?  @db.VarChar(30)
-  taxInfo        String?  @map("tax_info") @db.VarChar(160)
-  note           String?  @db.Text
-  createdById    String?  @map("created_by_id") @db.Uuid
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id             String       @id @default(uuid()) @db.Uuid
+  name           String       @db.VarChar(160)
+  normalizedName String       @unique @map("normalized_name") @db.VarChar(160)
+  cariType       CustomerType @default(MUSTERI) @map("cari_type")
+  phone          String?      @db.VarChar(30)
+  taxInfo        String?      @map("tax_info") @db.VarChar(160)
+  note           String?      @db.Text
+  createdById    String?      @map("created_by_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   createdBy User?             @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   routes    Route[]
   trips     Trip[]
+  fuelTrips Trip[]            @relation("TripFuelCustomer")
   invoices  Invoice[]
   payments  CustomerPayment[]
+  expenses  Expense[]         @relation("ExpenseCari")
 
+  @@index([cariType])
   @@index([createdById])
   @@map("customers")
 }
@@ -240,20 +275,29 @@ model Trip {
   withholdMode       String     @default("NONE") @map("withhold_mode") @db.VarChar(10)
   status             TripStatus @default(WAITING)
   invoiceId          String?    @map("invoice_id") @db.Uuid
+  driverBonus        Decimal?   @map("driver_bonus") @db.Decimal(14, 2)
+  fuelAmount         Decimal?   @map("fuel_amount") @db.Decimal(14, 2)
+  fuelCariId         String?    @map("fuel_cari_id") @db.Uuid
+  fuelReceiptNo      String?    @map("fuel_receipt_no") @db.VarChar(60)
+  fuelIsInvoiced     Boolean    @default(false) @map("fuel_is_invoiced")
+  notes              String?    @db.Text
   createdById        String?    @map("created_by_id") @db.Uuid
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  route     Route?    @relation(fields: [routeId], references: [id], onDelete: SetNull)
-  vehicle   Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
-  driver    Driver?   @relation(fields: [driverId], references: [id], onDelete: Cascade)
-  createdBy User?     @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  invoice   Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  expenses  Expense[]
+  customer          Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  fuelCari          Customer?        @relation("TripFuelCustomer", fields: [fuelCariId], references: [id], onDelete: SetNull)
+  route             Route?           @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  vehicle           Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver            Driver?          @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  createdBy         User?            @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  invoice           Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  expenses          Expense[]
+  fuelOffsetPayment CustomerPayment? @relation("TripFuelOffsetPayment")
 
   @@index([tripDate])
   @@index([customerId])
+  @@index([fuelCariId])
   @@index([routeId])
   @@index([vehicleId])
   @@index([driverId])
@@ -289,49 +333,67 @@ model Invoice {
 }
 
 model CustomerPayment {
-  id          String   @id @default(uuid()) @db.Uuid
-  customerId  String   @map("customer_id") @db.Uuid
-  paymentDate DateTime @map("payment_date") @db.Date
-  amount      Decimal  @db.Decimal(14, 2)
-  note        String?  @db.Text
-  createdById String?  @map("created_by_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String                   @id @default(uuid()) @db.Uuid
+  customerId      String                   @map("customer_id") @db.Uuid
+  paymentDate     DateTime                 @map("payment_date") @db.Date
+  amount          Decimal                  @db.Decimal(14, 2)
+  direction       CustomerPaymentDirection @default(INCOMING)
+  paymentMethod   CustomerPaymentMethod?   @map("payment_method")
+  referenceNo     String?                  @map("reference_no") @db.VarChar(60)
+  sourceExpenseId String?                  @unique @map("source_expense_id") @db.Uuid
+  sourceTripId    String?                  @unique @map("source_trip_id") @db.Uuid
+  note            String?                  @db.Text
+  createdById     String?                  @map("created_by_id") @db.Uuid
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  createdBy User?    @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sourceExpense Expense? @relation("ExpenseLinkedPayment", fields: [sourceExpenseId], references: [id], onDelete: Cascade)
+  sourceTrip    Trip?    @relation("TripFuelOffsetPayment", fields: [sourceTripId], references: [id], onDelete: Cascade)
+  createdBy     User?    @relation("CustomerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([customerId, paymentDate])
+  @@index([direction])
   @@index([createdById])
   @@map("customer_payments")
 }
 
 model Expense {
-  id          String          @id @default(uuid()) @db.Uuid
-  expenseDate DateTime        @map("expense_date") @db.Date
-  type        ExpenseType
-  category    ExpenseCategory
-  vehicleId   String?         @map("vehicle_id") @db.Uuid
-  plateRef    String?         @map("plate_ref") @db.VarChar(20)
-  tripId      String?         @map("trip_id") @db.Uuid
-  docType     ExpenseDocType  @default(UNSPECIFIED) @map("doc_type")
-  firmName    String?         @map("firm_name") @db.VarChar(160)
-  invoiceNo   String?         @map("invoice_no") @db.VarChar(60)
-  vatAmount   Decimal         @default(0) @map("vat_amount") @db.Decimal(14, 2)
-  amount      Decimal         @db.Decimal(14, 2)
-  description String?         @db.Text
-  createdById String?         @map("created_by_id") @db.Uuid
-  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String                 @id @default(uuid()) @db.Uuid
+  expenseDate   DateTime               @map("expense_date") @db.Date
+  type          ExpenseType
+  category      ExpenseCategory
+  vehicleId     String?                @map("vehicle_id") @db.Uuid
+  plateRef      String?                @map("plate_ref") @db.VarChar(20)
+  tripId        String?                @map("trip_id") @db.Uuid
+  docType       ExpenseDocType         @default(UNSPECIFIED) @map("doc_type")
+  firmName      String?                @map("firm_name") @db.VarChar(160)
+  invoiceNo     String?                @map("invoice_no") @db.VarChar(60)
+  vatAmount     Decimal                @default(0) @map("vat_amount") @db.Decimal(14, 2)
+  amount        Decimal                @db.Decimal(14, 2)
+  description   String?                @db.Text
+  paymentStatus ExpensePaymentStatus   @default(ODENDI) @map("payment_status")
+  paymentMethod CustomerPaymentMethod? @map("payment_method")
+  cariId        String?                @map("cari_id") @db.Uuid
+  paidAt        DateTime?              @map("paid_at") @db.Date
+  autoSource    String?                @map("auto_source") @db.VarChar(30)
+  createdById   String?                @map("created_by_id") @db.Uuid
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
-  trip      Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  createdBy User?    @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  vehicle       Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  trip          Trip?            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  cari          Customer?        @relation("ExpenseCari", fields: [cariId], references: [id], onDelete: SetNull)
+  linkedPayment CustomerPayment? @relation("ExpenseLinkedPayment")
+  createdBy     User?            @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([expenseDate])
   @@index([type, category])
   @@index([vehicleId])
   @@index([tripId])
+  @@index([cariId])
+  @@index([paymentStatus])
+  @@index([tripId, autoSource])
   @@index([createdById])
   @@map("expenses")
 }
