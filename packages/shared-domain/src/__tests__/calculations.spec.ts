@@ -5,6 +5,7 @@ import {
   DEFAULT_WITHHOLD_RATE,
   WITHHOLD_THRESHOLD,
   calculateCustomerBalance,
+  calculateCustomerBalanceBreakdown,
   calculateDriverBalance,
   calculateExpenseNet,
   calculateFreightAndVat,
@@ -261,24 +262,172 @@ describe('calculateDriverBalance', () => {
 
 describe('calculateCustomerBalance', () => {
   it('adds invoiced net and completed uninvoiced trips net, then subtracts payments', () => {
+    const input = {
+      invoicesNet: 48500.5,
+      completedUninvoicedTripsNet: 12000.25,
+      payments: 30000.75,
+    };
+
+    assert.equal(calculateCustomerBalance(input), 30500);
+    assert.deepEqual(calculateCustomerBalanceBreakdown(input), {
+      invoicesNet: 48500.5,
+      completedUninvoicedTripsNet: 12000.25,
+      paymentsTotal: 30000.75,
+      outgoingPaymentsTotal: 0,
+      supplierExpensesTotal: 0,
+      fuelOffsetsTotal: 0,
+      balance: 30500,
+      remainingReceivable: 30500,
+      remainingPayable: 0,
+    });
+  });
+
+  it('treats empty optional arrays identically to omitted fields for backward compatibility', () => {
+    const baseInput = {
+      invoicesNet: 25000,
+      completedUninvoicedTripsNet: 5000,
+      payments: 10000,
+    };
+
+    const withEmptyArrays = calculateCustomerBalanceBreakdown({
+      ...baseInput,
+      supplierExpenses: [],
+      outgoingPayments: [],
+      fuelOffsets: [],
+    });
+
+    assert.deepEqual(
+      withEmptyArrays,
+      calculateCustomerBalanceBreakdown(baseInput),
+    );
+    assert.equal(withEmptyArrays.balance, 20000);
+  });
+
+  it('handles overpayments as negative balances with remainingPayable populated', () => {
+    const input = {
+      invoicesNet: 10000,
+      completedUninvoicedTripsNet: 0,
+      payments: 12500.5,
+    };
+
+    assert.equal(calculateCustomerBalance(input), -2500.5);
+    assert.deepEqual(calculateCustomerBalanceBreakdown(input), {
+      invoicesNet: 10000,
+      completedUninvoicedTripsNet: 0,
+      paymentsTotal: 12500.5,
+      outgoingPaymentsTotal: 0,
+      supplierExpensesTotal: 0,
+      fuelOffsetsTotal: 0,
+      balance: -2500.5,
+      remainingReceivable: 0,
+      remainingPayable: 2500.5,
+    });
+  });
+
+  it('records supplier expenses as credits that increase payable and outgoing payments as debits that reduce payable', () => {
+    const breakdown = calculateCustomerBalanceBreakdown({
+      invoicesNet: 0,
+      completedUninvoicedTripsNet: 0,
+      payments: 0,
+      supplierExpenses: [18500.4, 6499.6],
+      outgoingPayments: [10000, 4250.25],
+    });
+
+    assert.deepEqual(breakdown, {
+      invoicesNet: 0,
+      completedUninvoicedTripsNet: 0,
+      paymentsTotal: 0,
+      outgoingPaymentsTotal: 14250.25,
+      supplierExpensesTotal: 25000,
+      fuelOffsetsTotal: 0,
+      balance: -10749.75,
+      remainingReceivable: 0,
+      remainingPayable: 10749.75,
+    });
     assert.equal(
       calculateCustomerBalance({
-        invoicesNet: 48500.5,
-        completedUninvoicedTripsNet: 12000.25,
-        payments: 30000.75,
+        invoicesNet: 0,
+        completedUninvoicedTripsNet: 0,
+        payments: 0,
+        supplierExpenses: [18500.4, 6499.6],
+        outgoingPayments: [10000, 4250.25],
       }),
-      30500,
+      -10749.75,
     );
   });
 
-  it('handles overpayments as negative balances', () => {
+  it('deducts trip fuel offsets from receivable and supports combined mixed-party ledgers', () => {
+    const input = {
+      invoicesNet: 64000,
+      completedUninvoicedTripsNet: 11500.5,
+      payments: 25000,
+      supplierExpenses: [8200.25, 1799.75],
+      outgoingPayments: [4500],
+      fuelOffsets: [6300.4, 2199.6],
+    };
+
+    const breakdown = calculateCustomerBalanceBreakdown(input);
+
+    assert.deepEqual(breakdown, {
+      invoicesNet: 64000,
+      completedUninvoicedTripsNet: 11500.5,
+      paymentsTotal: 25000,
+      outgoingPaymentsTotal: 4500,
+      supplierExpensesTotal: 10000,
+      fuelOffsetsTotal: 8500,
+      balance: 36500.5,
+      remainingReceivable: 36500.5,
+      remainingPayable: 0,
+    });
+    assert.equal(calculateCustomerBalance(input), 36500.5);
+  });
+
+  it('returns zero for both remainingReceivable and remainingPayable when settled exactly', () => {
+    const breakdown = calculateCustomerBalanceBreakdown({
+      invoicesNet: 15000,
+      completedUninvoicedTripsNet: 5000,
+      payments: 12000,
+      supplierExpenses: [5000],
+      outgoingPayments: [2000],
+      fuelOffsets: [5000],
+    });
+
+    assert.equal(breakdown.balance, 0);
+    assert.equal(breakdown.remainingReceivable, 0);
+    assert.equal(breakdown.remainingPayable, 0);
+  });
+
+  it('preserves exact kurus decimal precision without floating-point drift', () => {
+    const breakdown = calculateCustomerBalanceBreakdown({
+      invoicesNet: '100.10',
+      completedUninvoicedTripsNet: new Decimal('200.20'),
+      payments: 0.3,
+      supplierExpenses: [0.1, 0.2, '19.99'],
+      outgoingPayments: ['0.15', new Decimal('0.15')],
+      fuelOffsets: [0.1, 0.2, '0.005'],
+    });
+
+    assert.deepEqual(breakdown, {
+      invoicesNet: 100.1,
+      completedUninvoicedTripsNet: 200.2,
+      paymentsTotal: 0.3,
+      outgoingPaymentsTotal: 0.3,
+      supplierExpensesTotal: 20.29,
+      fuelOffsetsTotal: 0.31,
+      balance: 279.7,
+      remainingReceivable: 279.7,
+      remainingPayable: 0,
+    });
     assert.equal(
       calculateCustomerBalance({
-        invoicesNet: 10000,
-        completedUninvoicedTripsNet: 0,
-        payments: 12500.5,
+        invoicesNet: '0.1',
+        completedUninvoicedTripsNet: '0.2',
+        payments: '0.3',
+        supplierExpenses: [0.1, 0.2],
+        outgoingPayments: [0.3],
+        fuelOffsets: [0.1, 0.2],
       }),
-      -2500.5,
+      -0.3,
     );
   });
 });
