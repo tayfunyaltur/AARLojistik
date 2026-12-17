@@ -78,6 +78,18 @@ const ENTRY_TYPE_META: Record<
     label: 'Tahsilat',
     className: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   },
+  FUEL_OFFSET: {
+    label: 'Yakıt Mahsubu',
+    className: 'border-sky-200 bg-sky-50 text-sky-800',
+  },
+  SUPPLIER_EXPENSE: {
+    label: 'Tedarikçi Gideri',
+    className: 'border-rose-200 bg-rose-50 text-rose-800',
+  },
+  OUTGOING_PAYMENT: {
+    label: 'Ödeme',
+    className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  },
 };
 
 function buildStatementShareText(
