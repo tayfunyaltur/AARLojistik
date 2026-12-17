@@ -5,10 +5,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CustomerPaymentDirection,
   CustomerPaymentMethod,
   ExpenseAutoSourceType,
   ExpenseCategory as PrismaExpenseCategory,
   ExpenseDocType as PrismaExpenseDocType,
+  ExpensePaymentMethod,
+  ExpensePaymentStatus,
   ExpenseType as PrismaExpenseType,
   Prisma,
   TripStatus as PrismaTripStatus,
@@ -558,7 +561,9 @@ export class TripsService {
           loadDesc:
             dto.loadDesc !== undefined
               ? dto.loadDesc
-              : (dto.cargoDescription ?? null),
+              : dto.cargoDescription !== undefined
+                ? dto.cargoDescription
+                : (dto.notes ?? null),
           weightKg: dto.weightKg ?? null,
           ratePerKg: effectiveRatePerKg,
           freightAmount: calc.baseAmount,
@@ -750,27 +755,60 @@ export class TripsService {
         }
       }
 
-      if (existing.invoice !== null) {
+      const nextTripDate =
+        dto.tripDate !== undefined ? parseTripDate(dto.tripDate) : undefined;
+      const tripDateChanged =
+        nextTripDate !== undefined &&
+        toIstanbulDateOnly(nextTripDate).getTime() !==
+          toIstanbulDateOnly(existing.tripDate).getTime();
+
+      const requestedFromLocation = dto.fromLocation ?? dto.origin;
+      const trimmedFromLocation =
+        requestedFromLocation !== undefined
+          ? requestedFromLocation.trim()
+          : undefined;
+
+      const requestedToLocation = dto.toLocation ?? dto.destination;
+      const trimmedToLocation =
+        requestedToLocation !== undefined
+          ? requestedToLocation.trim()
+          : undefined;
+
+      const isInvoiced = existing.invoiceId != null || existing.invoice !== null;
+      if (isInvoiced) {
+        const existingWeightKg =
+          existing.weightKg !== null ? Number(existing.weightKg) : null;
+        const existingRatePerKg =
+          existing.ratePerKg !== null ? Number(existing.ratePerKg) : null;
+
         const modifiesLockedField =
           (dto.customerId !== undefined &&
             dto.customerId !== existing.customerId) ||
           nextFreightAmount !== Number(existing.freightAmount) ||
+          (dto.weightKg !== undefined && nextWeightKg !== existingWeightKg) ||
+          (dto.ratePerKg !== undefined && nextRatePerKg !== existingRatePerKg) ||
           (dto.vatRate !== undefined && dto.vatRate !== existing.vatRate) ||
           (dto.withholdMode !== undefined &&
             nextWithholdMode !== existingWithholdMode) ||
+          (trimmedFromLocation !== undefined &&
+            trimmedFromLocation !== existing.fromLocation) ||
+          (trimmedToLocation !== undefined &&
+            trimmedToLocation !== existing.toLocation) ||
+          (dto.routeId !== undefined && dto.routeId !== existing.routeId) ||
+          tripDateChanged ||
           (dto.status !== undefined && nextStatus !== existing.status);
 
         if (modifiesLockedField) {
           throw new BadRequestException(
-            'Faturalanmış seferde müşteri, navlun tutarı, KDV oranı, tevkifat modu veya durum değiştirilemez.',
+            'Faturalanmış seferde müşteri, tarih, güzergah, ağırlık, birim fiyat, navlun tutarı, KDV oranı, tevkifat modu veya durum değiştirilemez.',
           );
         }
       }
 
       const data: Prisma.TripUncheckedUpdateInput = {};
 
-      if (dto.tripDate !== undefined) {
-        data.tripDate = parseTripDate(dto.tripDate);
+      if (nextTripDate !== undefined && !isInvoiced) {
+        data.tripDate = nextTripDate;
       }
 
       if (dto.customerId !== undefined && dto.customerId !== existing.customerId) {
@@ -784,7 +822,7 @@ export class TripsService {
         data.customerId = dto.customerId;
       }
 
-      if (dto.routeId !== undefined) {
+      if (dto.routeId !== undefined && dto.routeId !== existing.routeId) {
         if (dto.routeId === null) {
           data.routeId = null;
         } else {
@@ -845,28 +883,26 @@ export class TripsService {
         }
       }
 
-      const fromLocation = dto.fromLocation ?? dto.origin;
-      if (fromLocation !== undefined) {
-        const trimmed = fromLocation.trim();
-        if (!trimmed) {
+      if (trimmedFromLocation !== undefined && !isInvoiced) {
+        if (!trimmedFromLocation) {
           throw new BadRequestException('Çıkış noktası boş olamaz.');
         }
-        data.fromLocation = trimmed;
+        data.fromLocation = trimmedFromLocation;
       }
 
-      const toLocation = dto.toLocation ?? dto.destination;
-      if (toLocation !== undefined) {
-        const trimmed = toLocation.trim();
-        if (!trimmed) {
+      if (trimmedToLocation !== undefined && !isInvoiced) {
+        if (!trimmedToLocation) {
           throw new BadRequestException('Varış noktası boş olamaz.');
         }
-        data.toLocation = trimmed;
+        data.toLocation = trimmedToLocation;
       }
 
       if (dto.loadDesc !== undefined) {
         data.loadDesc = dto.loadDesc;
       } else if (dto.cargoDescription !== undefined) {
         data.loadDesc = dto.cargoDescription;
+      } else if (dto.notes !== undefined) {
+        data.loadDesc = dto.notes;
       }
 
       if (dto.weightKg !== undefined) {
@@ -1019,6 +1055,9 @@ export class TripsService {
           docType: PrismaExpenseDocType.UNINVOICED,
           vatAmount: 0,
           amount: driverBonusAmount,
+          paymentStatus: ExpensePaymentStatus.ODENDI,
+          paidAt: recordDate,
+          cariId: null,
           vehicleId: trip.vehicleId,
           plateRef: trip.plateSnapshot,
           description,
@@ -1030,6 +1069,9 @@ export class TripsService {
           docType: PrismaExpenseDocType.UNINVOICED,
           vatAmount: 0,
           amount: driverBonusAmount,
+          paymentStatus: ExpensePaymentStatus.ODENDI,
+          paidAt: recordDate,
+          cariId: null,
           vehicleId: trip.vehicleId,
           plateRef: trip.plateSnapshot,
           tripId: trip.id,
@@ -1066,7 +1108,11 @@ export class TripsService {
         : 0;
       const fuelDocNo = normalizeOptionalText(trip.fuelDocNo);
       const fuelDescription = `${trip.tripNo} nolu sefer yakıt gideri`;
+      const fuelPaymentMethod = trip.fuelCustomerId
+        ? ExpensePaymentMethod.CARI_MAHSUP
+        : null;
 
+      // Keep cariId null so the supplier expense ledger does not double-deduct alongside FUEL_OFFSET CustomerPayment.
       const fuelExpense = await tx.expense.upsert({
         where: {
           tripId_autoSourceType: {
@@ -1081,6 +1127,10 @@ export class TripsService {
           docType: fuelDocType,
           vatAmount: fuelVatAmount,
           amount: fuelTotalAmount,
+          paymentStatus: ExpensePaymentStatus.ODENDI,
+          paymentMethod: fuelPaymentMethod,
+          paidAt: recordDate,
+          cariId: null,
           vehicleId: trip.vehicleId,
           plateRef: trip.plateSnapshot,
           firmName: trip.fuelCustomer?.name ?? null,
@@ -1094,6 +1144,10 @@ export class TripsService {
           docType: fuelDocType,
           vatAmount: fuelVatAmount,
           amount: fuelTotalAmount,
+          paymentStatus: ExpensePaymentStatus.ODENDI,
+          paymentMethod: fuelPaymentMethod,
+          paidAt: recordDate,
+          cariId: null,
           vehicleId: trip.vehicleId,
           plateRef: trip.plateSnapshot,
           tripId: trip.id,
@@ -1114,6 +1168,7 @@ export class TripsService {
             customerId: trip.fuelCustomerId,
             paymentDate: recordDate,
             amount: fuelTotalAmount,
+            direction: CustomerPaymentDirection.INCOMING,
             paymentMethod: CustomerPaymentMethod.FUEL_OFFSET,
             linkedExpenseId: fuelExpense.id,
             note: paymentNote,
@@ -1122,6 +1177,7 @@ export class TripsService {
             customerId: trip.fuelCustomerId,
             paymentDate: recordDate,
             amount: fuelTotalAmount,
+            direction: CustomerPaymentDirection.INCOMING,
             paymentMethod: CustomerPaymentMethod.FUEL_OFFSET,
             tripId: trip.id,
             linkedExpenseId: fuelExpense.id,
