@@ -5,7 +5,7 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import type { Customer } from '@aar/database';
+import { CustomerType, type Customer } from '@aar/database';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { CustomersService } from './customers.service';
 
@@ -37,6 +37,7 @@ function makeCustomer(overrides: Partial<Customer> = {}): Customer {
     id: 'cust-marmara',
     name: 'Marmara Gıda Lojistik A.Ş.',
     normalizedName: 'marmara gıda lojistik a.ş.',
+    cariType: CustomerType.MUSTERI,
     phone: '0212 555 44 33',
     taxInfo: 'Büyük Mükellefler / 6120458910',
     note: 'Aylık fatura kesilir',
