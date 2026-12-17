@@ -9,6 +9,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { clsx } from 'clsx';
+import { CARI_TYPE_LABELS, type CariType } from '@aar/shared-domain';
 import {
   AdaptiveDataView,
   type AdaptiveColumn,
@@ -83,14 +84,39 @@ const ENTRY_TYPE_META: Record<
     className: 'border-sky-200 bg-sky-50 text-sky-800',
   },
   SUPPLIER_EXPENSE: {
-    label: 'Tedarikçi Gideri',
+    label: 'Gider / Alış',
     className: 'border-rose-200 bg-rose-50 text-rose-800',
   },
   OUTGOING_PAYMENT: {
-    label: 'Ödeme',
+    label: 'Tedarikçi Ödemesi',
     className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
   },
 };
+
+const CARI_TYPE_BADGE_STYLES: Record<CariType, string> = {
+  MUSTERI: 'border-slate-200 bg-slate-100 text-slate-700',
+  TEDARIKCI: 'border-amber-200 bg-amber-50 text-amber-800',
+  MUSTERI_TEDARIKCI: 'border-sky-200 bg-sky-50 text-sky-800',
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  NAKIT: 'Nakit',
+  KREDI_KARTI: 'Kredi Kartı',
+  HAVALE_EFT: 'Havale / EFT',
+  CARI_MAHSUP: 'Cari Mahsup',
+  BANK_TRANSFER: 'Havale / EFT',
+  CASH: 'Nakit',
+  CHECK: 'Çek',
+  PROMISSORY_NOTE: 'Senet',
+  OTHER: 'Diğer',
+};
+
+function formatPaymentMethod(method?: string | null): string | undefined {
+  if (!method) {
+    return undefined;
+  }
+  return PAYMENT_METHOD_LABELS[method] ?? method;
+}
 
 function buildStatementShareText(
   statement: CustomerStatement,
@@ -123,12 +149,14 @@ function buildStatementShareText(
     const typeLabel = entry.entryType ? ENTRY_TYPE_META[entry.entryType].label : 'Hareket';
     const docPart = entry.documentNo ? ` [${entry.documentNo}]` : '';
     const platePart = entry.vehiclePlate ? ` (${entry.vehiclePlate})` : '';
+    const methodLabel = formatPaymentMethod(entry.paymentMethod);
+    const methodPart = methodLabel ? ` - ${methodLabel}` : '';
     const movement =
       entry.debit > 0
         ? `Borç: ${formatTry(entry.debit)}`
         : `Alacak: ${formatTry(entry.credit)}`;
     lines.push(
-      `${formatDateTr(entry.date)} | ${typeLabel}${docPart}${platePart} | ${entry.description} | ${movement} | Bakiye: ${formatTry(entry.balance)}`,
+      `${formatDateTr(entry.date)} | ${typeLabel}${docPart}${platePart}${methodPart} | ${entry.description} | ${movement} | Bakiye: ${formatTry(entry.balance)}`,
     );
   }
 
@@ -279,16 +307,23 @@ export function CustomerStatementPage() {
         key: 'description',
         header: 'Açıklama',
         isPrimary: true,
-        render: (entry) => (
-          <div className="min-w-0">
-            <p className="truncate font-medium text-slate-900">{entry.description}</p>
-            {(entry.documentNo || entry.vehiclePlate) && (
-              <p className="text-xs text-slate-500">
-                {[entry.documentNo, entry.vehiclePlate].filter(Boolean).join(' · ')}
-              </p>
-            )}
-          </div>
-        ),
+        render: (entry) => {
+          const paymentMethodLabel = formatPaymentMethod(entry.paymentMethod);
+          const subtitleParts = [
+            entry.documentNo,
+            entry.vehiclePlate,
+            paymentMethodLabel,
+          ].filter(Boolean);
+
+          return (
+            <div className="min-w-0">
+              <p className="truncate font-medium text-slate-900">{entry.description}</p>
+              {subtitleParts.length > 0 && (
+                <p className="text-xs text-slate-500">{subtitleParts.join(' · ')}</p>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'debit',
@@ -322,7 +357,11 @@ export function CustomerStatementPage() {
           <span
             className={clsx(
               'font-semibold tabular-nums',
-              entry.balance > 0 ? 'text-red-700' : 'text-slate-900',
+              entry.balance < 0
+                ? 'text-amber-700'
+                : entry.balance > 0
+                  ? 'text-slate-900'
+                  : 'text-slate-500',
             )}
           >
             {formatTry(entry.balance)}
@@ -365,9 +404,25 @@ export function CustomerStatementPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Müşteriler
           </Link>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-            {statement ? `${statement.customerName} — Cari Ekstre` : 'Cari Hesap Ekstresi'}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+              {statementQuery.isLoading
+                ? 'Cari Ekstre yükleniyor...'
+                : statement?.customerName
+                  ? `${statement.customerName} — Cari Ekstre`
+                  : 'Cari Hesap Ekstresi'}
+            </h1>
+            {statement?.cariType && (
+              <span
+                className={clsx(
+                  'inline-flex rounded border px-2 py-0.5 text-xs font-medium',
+                  CARI_TYPE_BADGE_STYLES[statement.cariType],
+                )}
+              >
+                {CARI_TYPE_LABELS[statement.cariType]}
+              </span>
+            )}
+          </div>
           {statement?.taxNumber && (
             <p className="text-xs text-slate-500">Vergi No: {statement.taxNumber}</p>
           )}
@@ -534,15 +589,31 @@ export function CustomerStatementPage() {
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Kalan Bakiye
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Kalan Bakiye
+                </p>
+                {!statementQuery.isLoading && statement && statement.closingBalance !== 0 && (
+                  <span
+                    className={clsx(
+                      'inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium',
+                      statement.closingBalance > 0
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-800',
+                    )}
+                  >
+                    {statement.closingBalance > 0 ? 'Alacaklıyız' : 'Borçluyuz'}
+                  </span>
+                )}
+              </div>
               <p
                 className={clsx(
                   'mt-1 text-lg font-semibold tabular-nums',
-                  (statement?.closingBalance ?? 0) > 0
-                    ? 'text-red-700'
-                    : 'text-slate-900',
+                  !statementQuery.isLoading && (statement?.closingBalance ?? 0) < 0
+                    ? 'text-amber-700'
+                    : !statementQuery.isLoading && (statement?.closingBalance ?? 0) > 0
+                      ? 'text-emerald-700'
+                      : 'text-slate-900',
                 )}
               >
                 {statementQuery.isLoading
