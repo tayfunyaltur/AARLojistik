@@ -147,13 +147,58 @@ export interface CustomerBalanceInput {
   invoicesNet: NumericInput;
   completedUninvoicedTripsNet: NumericInput;
   payments: NumericInput;
+  supplierExpenses?: ReadonlyArray<NumericInput>;
+  outgoingPayments?: ReadonlyArray<NumericInput>;
+  fuelOffsets?: ReadonlyArray<NumericInput>;
+}
+
+export interface CustomerBalanceBreakdown {
+  invoicesNet: number;
+  completedUninvoicedTripsNet: number;
+  paymentsTotal: number;
+  supplierExpensesTotal: number;
+  outgoingPaymentsTotal: number;
+  fuelOffsetsTotal: number;
+  balance: number;
+}
+
+function sumDec(values?: ReadonlyArray<NumericInput>): Decimal {
+  if (!values || values.length === 0) {
+    return ZERO;
+  }
+  return values.reduce<Decimal>((acc, value) => acc.plus(toDec(value)), ZERO);
+}
+
+export function calculateCustomerBalanceBreakdown(
+  input: CustomerBalanceInput,
+): CustomerBalanceBreakdown {
+  const invoicesNet = toDec(input.invoicesNet);
+  const completedUninvoicedTripsNet = toDec(input.completedUninvoicedTripsNet);
+  const paymentsTotal = toDec(input.payments);
+  const supplierExpensesTotal = sumDec(input.supplierExpenses);
+  const outgoingPaymentsTotal = sumDec(input.outgoingPayments);
+  const fuelOffsetsTotal = sumDec(input.fuelOffsets);
+
+  const balance = invoicesNet
+    .plus(completedUninvoicedTripsNet)
+    .plus(outgoingPaymentsTotal)
+    .minus(paymentsTotal)
+    .minus(supplierExpensesTotal)
+    .minus(fuelOffsetsTotal);
+
+  return {
+    invoicesNet: round2(invoicesNet).toNumber(),
+    completedUninvoicedTripsNet: round2(completedUninvoicedTripsNet).toNumber(),
+    paymentsTotal: round2(paymentsTotal).toNumber(),
+    supplierExpensesTotal: round2(supplierExpensesTotal).toNumber(),
+    outgoingPaymentsTotal: round2(outgoingPaymentsTotal).toNumber(),
+    fuelOffsetsTotal: round2(fuelOffsetsTotal).toNumber(),
+    balance: round2(balance).toNumber(),
+  };
 }
 
 export function calculateCustomerBalance(input: CustomerBalanceInput): number {
-  const total = toDec(input.invoicesNet)
-    .plus(toDec(input.completedUninvoicedTripsNet))
-    .minus(toDec(input.payments));
-  return round2(total).toNumber();
+  return calculateCustomerBalanceBreakdown(input).balance;
 }
 
 export type VehicleEarningsMode = 'full' | 'trip';

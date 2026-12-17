@@ -174,9 +174,49 @@ export const EXPENSE_AUTO_SOURCE_LABELS: Record<ExpenseAutoSourceType, string> =
   TRIP_FUEL: 'Sefer Yakıtı',
 };
 
+export const CustomerType = {
+  MUSTERI: 'MUSTERI',
+  TEDARIKCI: 'TEDARIKCI',
+  MUSTERI_TEDARIKCI: 'MUSTERI_TEDARIKCI',
+} as const;
+export type CustomerType = (typeof CustomerType)[keyof typeof CustomerType];
+
+export const CUSTOMER_TYPES = [
+  CustomerType.MUSTERI,
+  CustomerType.TEDARIKCI,
+  CustomerType.MUSTERI_TEDARIKCI,
+] as const;
+
+export const CUSTOMER_TYPE_LABELS: Record<CustomerType, string> = {
+  MUSTERI: 'Müşteri',
+  TEDARIKCI: 'Tedarikçi',
+  MUSTERI_TEDARIKCI: 'Müşteri / Tedarikçi',
+};
+
+export const CustomerPaymentDirection = {
+  INCOMING: 'INCOMING',
+  OUTGOING: 'OUTGOING',
+} as const;
+export type CustomerPaymentDirection =
+  (typeof CustomerPaymentDirection)[keyof typeof CustomerPaymentDirection];
+
+export const CUSTOMER_PAYMENT_DIRECTIONS = [
+  CustomerPaymentDirection.INCOMING,
+  CustomerPaymentDirection.OUTGOING,
+] as const;
+
+export const CUSTOMER_PAYMENT_DIRECTION_LABELS: Record<CustomerPaymentDirection, string> = {
+  INCOMING: 'Tahsilat',
+  OUTGOING: 'Ödeme',
+};
+
 export const CustomerPaymentMethod = {
   STANDARD: 'STANDARD',
   FUEL_OFFSET: 'FUEL_OFFSET',
+  NAKIT: 'NAKIT',
+  KREDI_KARTI: 'KREDI_KARTI',
+  HAVALE_EFT: 'HAVALE_EFT',
+  CARI_MAHSUP: 'CARI_MAHSUP',
 } as const;
 export type CustomerPaymentMethod =
   (typeof CustomerPaymentMethod)[keyof typeof CustomerPaymentMethod];
@@ -184,11 +224,59 @@ export type CustomerPaymentMethod =
 export const CUSTOMER_PAYMENT_METHODS = [
   CustomerPaymentMethod.STANDARD,
   CustomerPaymentMethod.FUEL_OFFSET,
+  CustomerPaymentMethod.NAKIT,
+  CustomerPaymentMethod.KREDI_KARTI,
+  CustomerPaymentMethod.HAVALE_EFT,
+  CustomerPaymentMethod.CARI_MAHSUP,
 ] as const;
 
 export const CUSTOMER_PAYMENT_METHOD_LABELS: Record<CustomerPaymentMethod, string> = {
   STANDARD: 'Tahsilat',
   FUEL_OFFSET: 'Yakıt Mahsubu',
+  NAKIT: 'Nakit',
+  KREDI_KARTI: 'Kredi Kartı',
+  HAVALE_EFT: 'Banka / Havale-EFT',
+  CARI_MAHSUP: 'Cari Mahsup',
+};
+
+export const ExpensePaymentStatus = {
+  ODENDI: 'ODENDI',
+  ODENMEDI: 'ODENMEDI',
+} as const;
+export type ExpensePaymentStatus =
+  (typeof ExpensePaymentStatus)[keyof typeof ExpensePaymentStatus];
+
+export const EXPENSE_PAYMENT_STATUSES = [
+  ExpensePaymentStatus.ODENDI,
+  ExpensePaymentStatus.ODENMEDI,
+] as const;
+
+export const EXPENSE_PAYMENT_STATUS_LABELS: Record<ExpensePaymentStatus, string> = {
+  ODENDI: 'Ödendi',
+  ODENMEDI: 'Ödenmedi (Açık Hesap)',
+};
+
+export const ExpensePaymentMethod = {
+  NAKIT: 'NAKIT',
+  KREDI_KARTI: 'KREDI_KARTI',
+  HAVALE_EFT: 'HAVALE_EFT',
+  CARI_MAHSUP: 'CARI_MAHSUP',
+} as const;
+export type ExpensePaymentMethod =
+  (typeof ExpensePaymentMethod)[keyof typeof ExpensePaymentMethod];
+
+export const EXPENSE_PAYMENT_METHODS = [
+  ExpensePaymentMethod.NAKIT,
+  ExpensePaymentMethod.KREDI_KARTI,
+  ExpensePaymentMethod.HAVALE_EFT,
+  ExpensePaymentMethod.CARI_MAHSUP,
+] as const;
+
+export const EXPENSE_PAYMENT_METHOD_LABELS: Record<ExpensePaymentMethod, string> = {
+  NAKIT: 'Nakit',
+  KREDI_KARTI: 'Kredi Kartı',
+  HAVALE_EFT: 'Banka / Havale-EFT',
+  CARI_MAHSUP: 'Cari Mahsup',
 };
 
 export const DriverLedgerType = {

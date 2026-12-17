@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  CUSTOMER_TYPES,
   TRIP_STATUSES,
   TripStatus,
   VAT_RATES,
@@ -23,6 +24,7 @@ const dateStringSchema = z
 
 export const createCustomerSchema = z.object({
   name: z.string().trim().min(2, 'Müşteri adı en az 2 karakter olmalıdır').max(200),
+  cariType: z.enum(CUSTOMER_TYPES).optional(),
   taxOffice: z.string().trim().max(120).nullable().optional(),
   taxNumber: z.string().trim().max(20).nullable().optional(),
   phone: z.string().trim().max(30).nullable().optional(),
@@ -41,6 +43,7 @@ export type UpdateCustomerDto = z.infer<typeof updateCustomerSchema>;
 
 export const customerQuerySchema = z.object({
   search: z.string().trim().optional(),
+  cariType: z.enum(CUSTOMER_TYPES).optional(),
   isActive: z.coerce.boolean().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -80,6 +83,7 @@ export const createTripSchema = z.object({
   destination: z.string().trim().min(2).max(120),
   waybillNo: z.string().trim().max(80).nullable().optional(),
   cargoDescription: z.string().trim().max(250).nullable().optional(),
+  loadDesc: z.string().trim().max(250).nullable().optional(),
   weightKg: z.number().min(0).nullable().optional(),
   ratePerKg: z.number().min(0).nullable().optional(),
   freightAmount: z.number().min(0).nullable().optional(),
@@ -87,7 +91,7 @@ export const createTripSchema = z.object({
   withholdMode: z.enum(WITHHOLD_MODES).default(WithholdMode.AUTO),
   driverBonus: z.number().min(0).nullable().optional(),
   fuelAmount: z.number().min(0).nullable().optional(),
-  fuelCustomerId: z.string().uuid().nullable().optional(),
+  fuelCustomerId: z.string().min(1).nullable().optional(),
   fuelInvoiced: z.boolean().optional(),
   fuelDocNo: z.string().trim().max(60).nullable().optional(),
   status: z.enum(TRIP_STATUSES).default(TripStatus.PLANNED),
