@@ -4,15 +4,21 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CustomerPaymentDirection as PrismaCustomerPaymentDirection,
+  CustomerPaymentMethod as PrismaCustomerPaymentMethod,
+  CustomerType as PrismaCustomerType,
   ExpenseCategory as PrismaExpenseCategory,
   ExpenseDocType as PrismaExpenseDocType,
+  ExpensePaymentStatus as PrismaExpensePaymentStatus,
   ExpenseType as PrismaExpenseType,
   Prisma,
 } from '@aar/database';
 import {
   calculateExpenseNet,
+  norm,
   type CreateExpenseDto,
   type ExpenseQueryDto,
+  type MarkExpensePaidDto,
   type UpdateExpenseDto,
 } from '@aar/shared-domain';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -27,6 +33,8 @@ export type CreateExpenseInput = Omit<CreateExpenseDto, 'type' | 'category'> & {
 
 export type UpdateExpenseInput = Partial<CreateExpenseInput> &
   Omit<UpdateExpenseDto, 'type' | 'category'>;
+
+export type MarkExpensePaidInput = MarkExpensePaidDto;
 
 export type ExpenseQueryInput = Omit<
   Partial<ExpenseQueryDto>,
@@ -51,6 +59,13 @@ const EXPENSE_INCLUDE = {
       toLocation: true,
       vehicleId: true,
       plateSnapshot: true,
+    },
+  },
+  cari: {
+    select: {
+      id: true,
+      name: true,
+      cariType: true,
     },
   },
   createdBy: {
@@ -196,6 +211,18 @@ export class ExpensesService {
       where.docType = query.docType;
     }
 
+    if (query.paymentStatus) {
+      where.paymentStatus = query.paymentStatus;
+    }
+
+    if (query.paymentMethod) {
+      where.paymentMethod = query.paymentMethod;
+    }
+
+    if (query.cariId) {
+      where.cariId = query.cariId;
+    }
+
     if (query.vehicleId) {
       where.vehicleId = query.vehicleId;
     }
@@ -255,150 +282,282 @@ export class ExpensesService {
 
   async create(
     dto: CreateExpenseInput,
-    createdById?: string,
+    actorId?: string,
   ): Promise<ExpenseResponse> {
     const amount = dto.amount;
     const vatAmount = dto.vatAmount ?? 0;
     this.validateAmounts(amount, vatAmount);
 
-    const { tripId, vehicleId, plateRef } = await this.resolveTripAndVehicle({
-      tripId: dto.tripId ?? null,
-      vehicleId: dto.vehicleId ?? null,
-      plateRef: dto.plateRef ?? null,
-    });
+    const expenseDate = parseDateOnly(dto.expenseDate);
+    const paymentStatus: PrismaExpensePaymentStatus =
+      dto.paymentStatus ?? PrismaExpensePaymentStatus.ODENDI;
+    const paymentMethod: PrismaCustomerPaymentMethod | null =
+      paymentStatus === PrismaExpensePaymentStatus.ODENMEDI
+        ? null
+        : (dto.paymentMethod ?? PrismaCustomerPaymentMethod.NAKIT);
+    const paidAt: Date | null =
+      paymentStatus === PrismaExpensePaymentStatus.ODENMEDI
+        ? null
+        : dto.paidAt
+          ? parseDateOnly(dto.paidAt)
+          : expenseDate;
 
-    const firmName =
+    const rawFirmName =
       dto.firmName !== undefined ? dto.firmName : (dto.vendorName ?? null);
     const invoiceNo =
       dto.invoiceNo !== undefined ? dto.invoiceNo : (dto.documentNo ?? null);
 
-    const created = await this.prisma.expense.create({
-      data: {
-        expenseDate: parseDateOnly(dto.expenseDate),
-        type: normalizeExpenseType(dto.type),
-        category: normalizeExpenseCategory(dto.category),
-        docType: dto.docType ?? PrismaExpenseDocType.UNSPECIFIED,
-        tripId,
-        vehicleId,
-        plateRef,
-        firmName,
-        invoiceNo,
-        vatAmount,
-        amount,
-        description: dto.description ?? null,
-        createdById: createdById ?? null,
-      },
-      include: EXPENSE_INCLUDE,
+    const created = await this.prisma.$transaction(async (tx) => {
+      const { tripId, vehicleId, plateRef } = await this.resolveTripAndVehicle(
+        tx,
+        {
+          tripId: dto.tripId ?? null,
+          vehicleId: dto.vehicleId ?? null,
+          plateRef: dto.plateRef ?? null,
+        },
+      );
+
+      const { cariId, firmName } = await this.resolveSupplierCari(tx, {
+        cariId: dto.cariId ?? null,
+        firmName: rawFirmName,
+        autoCreateSupplierCari: dto.autoCreateSupplierCari,
+        actorId,
+      });
+
+      const expense = await tx.expense.create({
+        data: {
+          expenseDate,
+          type: normalizeExpenseType(dto.type),
+          category: normalizeExpenseCategory(dto.category),
+          docType: dto.docType ?? PrismaExpenseDocType.UNSPECIFIED,
+          tripId,
+          vehicleId,
+          plateRef,
+          cariId,
+          firmName,
+          invoiceNo,
+          vatAmount,
+          amount,
+          description: dto.description ?? null,
+          paymentStatus,
+          paymentMethod,
+          paidAt,
+          createdById: actorId ?? null,
+        },
+        include: EXPENSE_INCLUDE,
+      });
+
+      await this.syncSupplierLedgerPayment(tx, expense, actorId);
+
+      return expense;
     });
 
     return this.toExpenseResponse(created);
   }
 
-  async update(id: string, dto: UpdateExpenseInput): Promise<ExpenseResponse> {
-    const existing = await this.prisma.expense.findUnique({
-      where: { id },
+  async update(
+    id: string,
+    dto: UpdateExpenseInput,
+    actorId?: string,
+  ): Promise<ExpenseResponse> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findUnique({
+        where: { id },
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Gider kaydı bulunamadı.');
+      }
+
+      const nextAmount = dto.amount ?? Number(existing.amount);
+      const nextVatAmount = dto.vatAmount ?? Number(existing.vatAmount);
+      this.validateAmounts(nextAmount, nextVatAmount);
+
+      const data: Prisma.ExpenseUncheckedUpdateInput = {};
+      const nextExpenseDate =
+        dto.expenseDate !== undefined
+          ? parseDateOnly(dto.expenseDate)
+          : existing.expenseDate;
+
+      if (dto.expenseDate !== undefined) {
+        data.expenseDate = nextExpenseDate;
+      }
+
+      if (dto.type !== undefined) {
+        data.type = normalizeExpenseType(dto.type);
+      }
+
+      if (dto.category !== undefined) {
+        data.category = normalizeExpenseCategory(dto.category);
+      }
+
+      if (dto.docType !== undefined) {
+        data.docType = dto.docType;
+      }
+
+      if (dto.amount !== undefined) {
+        data.amount = dto.amount;
+      }
+
+      if (dto.vatAmount !== undefined) {
+        data.vatAmount = dto.vatAmount;
+      }
+
+      if (dto.invoiceNo !== undefined || dto.documentNo !== undefined) {
+        data.invoiceNo =
+          dto.invoiceNo !== undefined ? dto.invoiceNo : (dto.documentNo ?? null);
+      }
+
+      if (dto.description !== undefined) {
+        data.description = dto.description;
+      }
+
+      const hasCariOrFirmChange =
+        dto.cariId !== undefined ||
+        dto.autoCreateSupplierCari === true ||
+        dto.firmName !== undefined ||
+        dto.vendorName !== undefined;
+
+      if (hasCariOrFirmChange) {
+        const rawFirmName =
+          dto.firmName !== undefined
+            ? dto.firmName
+            : dto.vendorName !== undefined
+              ? dto.vendorName
+              : existing.firmName;
+        const rawCariId =
+          dto.cariId !== undefined ? dto.cariId : existing.cariId;
+
+        const resolvedCari = await this.resolveSupplierCari(tx, {
+          cariId: rawCariId,
+          firmName: rawFirmName,
+          autoCreateSupplierCari: dto.autoCreateSupplierCari,
+          actorId,
+        });
+
+        data.cariId = resolvedCari.cariId;
+        data.firmName = resolvedCari.firmName;
+      }
+
+      const nextPaymentStatus: PrismaExpensePaymentStatus =
+        dto.paymentStatus ?? existing.paymentStatus;
+      const nextPaymentMethod: PrismaCustomerPaymentMethod | null =
+        nextPaymentStatus === PrismaExpensePaymentStatus.ODENMEDI
+          ? null
+          : dto.paymentMethod !== undefined
+            ? (dto.paymentMethod ?? PrismaCustomerPaymentMethod.NAKIT)
+            : (existing.paymentMethod ?? PrismaCustomerPaymentMethod.NAKIT);
+      const nextPaidAt: Date | null =
+        nextPaymentStatus === PrismaExpensePaymentStatus.ODENMEDI
+          ? null
+          : dto.paidAt !== undefined
+            ? dto.paidAt
+              ? parseDateOnly(dto.paidAt)
+              : nextExpenseDate
+            : (existing.paidAt ?? nextExpenseDate);
+
+      data.paymentStatus = nextPaymentStatus;
+      data.paymentMethod = nextPaymentMethod;
+      data.paidAt = nextPaidAt;
+
+      if (dto.tripId !== undefined) {
+        const resolved = await this.resolveTripAndVehicle(tx, {
+          tripId: dto.tripId,
+          vehicleId:
+            dto.tripId === null
+              ? dto.vehicleId !== undefined
+                ? dto.vehicleId
+                : existing.vehicleId
+              : null,
+          plateRef:
+            dto.tripId === null
+              ? dto.plateRef !== undefined
+                ? dto.plateRef
+                : existing.plateRef
+              : null,
+        });
+        data.tripId = resolved.tripId;
+        data.vehicleId = resolved.vehicleId;
+        data.plateRef = resolved.plateRef;
+      } else if (dto.vehicleId !== undefined) {
+        const resolved = await this.resolveTripAndVehicle(tx, {
+          tripId: null,
+          vehicleId: dto.vehicleId,
+          plateRef: dto.plateRef ?? null,
+        });
+        data.vehicleId = resolved.vehicleId;
+        data.plateRef = resolved.plateRef;
+      } else if (dto.plateRef !== undefined) {
+        data.plateRef = dto.plateRef;
+      }
+
+      const expense = await tx.expense.update({
+        where: { id },
+        data,
+        include: EXPENSE_INCLUDE,
+      });
+
+      await this.syncSupplierLedgerPayment(tx, expense, actorId);
+
+      return expense;
     });
 
-    if (!existing) {
-      throw new NotFoundException('Gider kaydı bulunamadı.');
-    }
+    return this.toExpenseResponse(updated);
+  }
 
-    const nextAmount = dto.amount ?? Number(existing.amount);
-    const nextVatAmount = dto.vatAmount ?? Number(existing.vatAmount);
-    this.validateAmounts(nextAmount, nextVatAmount);
-
-    const data: Prisma.ExpenseUncheckedUpdateInput = {};
-
-    if (dto.expenseDate !== undefined) {
-      data.expenseDate = parseDateOnly(dto.expenseDate);
-    }
-
-    if (dto.type !== undefined) {
-      data.type = normalizeExpenseType(dto.type);
-    }
-
-    if (dto.category !== undefined) {
-      data.category = normalizeExpenseCategory(dto.category);
-    }
-
-    if (dto.docType !== undefined) {
-      data.docType = dto.docType;
-    }
-
-    if (dto.amount !== undefined) {
-      data.amount = dto.amount;
-    }
-
-    if (dto.vatAmount !== undefined) {
-      data.vatAmount = dto.vatAmount;
-    }
-
-    if (dto.firmName !== undefined || dto.vendorName !== undefined) {
-      data.firmName =
-        dto.firmName !== undefined ? dto.firmName : (dto.vendorName ?? null);
-    }
-
-    if (dto.invoiceNo !== undefined || dto.documentNo !== undefined) {
-      data.invoiceNo =
-        dto.invoiceNo !== undefined ? dto.invoiceNo : (dto.documentNo ?? null);
-    }
-
-    if (dto.description !== undefined) {
-      data.description = dto.description;
-    }
-
-    if (dto.tripId !== undefined) {
-      const resolved = await this.resolveTripAndVehicle({
-        tripId: dto.tripId,
-        vehicleId:
-          dto.tripId === null
-            ? dto.vehicleId !== undefined
-              ? dto.vehicleId
-              : existing.vehicleId
-            : null,
-        plateRef:
-          dto.tripId === null
-            ? dto.plateRef !== undefined
-              ? dto.plateRef
-              : existing.plateRef
-            : null,
+  async markAsPaid(
+    id: string,
+    dto: MarkExpensePaidInput,
+    actorId?: string,
+  ): Promise<ExpenseResponse> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findUnique({
+        where: { id },
+        select: { id: true },
       });
-      data.tripId = resolved.tripId;
-      data.vehicleId = resolved.vehicleId;
-      data.plateRef = resolved.plateRef;
-    } else if (dto.vehicleId !== undefined) {
-      const resolved = await this.resolveTripAndVehicle({
-        tripId: null,
-        vehicleId: dto.vehicleId,
-        plateRef: dto.plateRef ?? null,
-      });
-      data.vehicleId = resolved.vehicleId;
-      data.plateRef = resolved.plateRef;
-    } else if (dto.plateRef !== undefined) {
-      data.plateRef = dto.plateRef;
-    }
 
-    const updated = await this.prisma.expense.update({
-      where: { id },
-      data,
-      include: EXPENSE_INCLUDE,
+      if (!existing) {
+        throw new NotFoundException('Gider kaydı bulunamadı.');
+      }
+
+      const paidAt = dto.paidAt ? parseDateOnly(dto.paidAt) : new Date();
+
+      const expense = await tx.expense.update({
+        where: { id },
+        data: {
+          paymentStatus: PrismaExpensePaymentStatus.ODENDI,
+          paymentMethod: dto.paymentMethod,
+          paidAt,
+        },
+        include: EXPENSE_INCLUDE,
+      });
+
+      await this.syncSupplierLedgerPayment(tx, expense, actorId, dto.note);
+
+      return expense;
     });
 
     return this.toExpenseResponse(updated);
   }
 
   async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const existing = await this.prisma.expense.findUnique({
-      where: { id },
-      select: { id: true },
-    });
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findUnique({
+        where: { id },
+        select: { id: true },
+      });
 
-    if (!existing) {
-      throw new NotFoundException('Gider kaydı bulunamadı.');
-    }
+      if (!existing) {
+        throw new NotFoundException('Gider kaydı bulunamadı.');
+      }
 
-    await this.prisma.expense.delete({
-      where: { id },
+      await tx.customerPayment.deleteMany({
+        where: { sourceExpenseId: id },
+      });
+
+      await tx.expense.delete({
+        where: { id },
+      });
     });
 
     return { deleted: true, id };
@@ -420,17 +579,151 @@ export class ExpensesService {
     }
   }
 
-  private async resolveTripAndVehicle(input: {
-    tripId: string | null;
-    vehicleId: string | null;
-    plateRef: string | null;
-  }): Promise<{
+  private async resolveSupplierCari(
+    tx: Prisma.TransactionClient,
+    input: {
+      cariId: string | null;
+      firmName: string | null;
+      autoCreateSupplierCari?: boolean;
+      actorId?: string | null;
+    },
+  ): Promise<{ cariId: string | null; firmName: string | null }> {
+    const trimmedFirmName = input.firmName?.trim() || null;
+
+    if (input.cariId) {
+      const customer = await tx.customer.findUnique({
+        where: { id: input.cariId },
+        select: { id: true, name: true },
+      });
+
+      if (!customer) {
+        throw new NotFoundException('Bağlantılı cari kaydı bulunamadı.');
+      }
+
+      return {
+        cariId: customer.id,
+        firmName: trimmedFirmName ?? customer.name,
+      };
+    }
+
+    if (input.autoCreateSupplierCari && trimmedFirmName) {
+      const normalizedName = norm(trimmedFirmName);
+      const existingCustomer = await tx.customer.findUnique({
+        where: { normalizedName },
+        select: { id: true, name: true },
+      });
+
+      if (existingCustomer) {
+        return {
+          cariId: existingCustomer.id,
+          firmName: trimmedFirmName,
+        };
+      }
+
+      const createdCustomer = await tx.customer.create({
+        data: {
+          name: trimmedFirmName,
+          normalizedName,
+          cariType: PrismaCustomerType.TEDARIKCI,
+          createdById: input.actorId ?? null,
+        },
+        select: { id: true, name: true },
+      });
+
+      return {
+        cariId: createdCustomer.id,
+        firmName: createdCustomer.name,
+      };
+    }
+
+    return {
+      cariId: null,
+      firmName: trimmedFirmName,
+    };
+  }
+
+  private async syncSupplierLedgerPayment(
+    tx: Prisma.TransactionClient,
+    expense: {
+      id: string;
+      cariId: string | null;
+      paymentStatus: PrismaExpensePaymentStatus;
+      paymentMethod: PrismaCustomerPaymentMethod | null;
+      paidAt: Date | null;
+      expenseDate: Date;
+      amount: Prisma.Decimal;
+      invoiceNo: string | null;
+      description: string | null;
+      category: PrismaExpenseCategory;
+      autoSource: string | null;
+    },
+    actorId?: string | null,
+    noteOverride?: string | null,
+  ): Promise<void> {
+    // Trip fuel expenses are settled via dedicated trip fuel offsets; syncing here would double-deduct.
+    if (expense.autoSource === 'TRIP_FUEL') {
+      return;
+    }
+
+    const shouldSyncPayment =
+      expense.cariId !== null &&
+      expense.paymentStatus === PrismaExpensePaymentStatus.ODENDI &&
+      expense.paymentMethod !== null &&
+      expense.paymentMethod !== PrismaCustomerPaymentMethod.CARI_MAHSUP;
+
+    if (!shouldSyncPayment || !expense.cariId) {
+      await tx.customerPayment.deleteMany({
+        where: { sourceExpenseId: expense.id },
+      });
+      return;
+    }
+
+    const paymentDate = expense.paidAt ?? expense.expenseDate;
+    const trimmedOverride = noteOverride?.trim() || null;
+    const note =
+      trimmedOverride ??
+      (expense.description?.trim() || null) ??
+      `Gider Ödemesi (${expense.category})`;
+
+    await tx.customerPayment.upsert({
+      where: { sourceExpenseId: expense.id },
+      create: {
+        customerId: expense.cariId,
+        direction: PrismaCustomerPaymentDirection.OUTGOING,
+        paymentMethod: expense.paymentMethod,
+        paymentDate,
+        amount: expense.amount,
+        referenceNo: expense.invoiceNo,
+        sourceExpenseId: expense.id,
+        note,
+        createdById: actorId ?? null,
+      },
+      update: {
+        customerId: expense.cariId,
+        direction: PrismaCustomerPaymentDirection.OUTGOING,
+        paymentMethod: expense.paymentMethod,
+        paymentDate,
+        amount: expense.amount,
+        referenceNo: expense.invoiceNo,
+        note,
+      },
+    });
+  }
+
+  private async resolveTripAndVehicle(
+    tx: Prisma.TransactionClient,
+    input: {
+      tripId: string | null;
+      vehicleId: string | null;
+      plateRef: string | null;
+    },
+  ): Promise<{
     tripId: string | null;
     vehicleId: string | null;
     plateRef: string | null;
   }> {
     if (input.tripId) {
-      const trip = await this.prisma.trip.findUnique({
+      const trip = await tx.trip.findUnique({
         where: { id: input.tripId },
         select: {
           id: true,
@@ -456,7 +749,7 @@ export class ExpensesService {
     }
 
     if (input.vehicleId) {
-      const vehicle = await this.prisma.vehicle.findUnique({
+      const vehicle = await tx.vehicle.findUnique({
         where: { id: input.vehicleId },
         select: {
           id: true,
