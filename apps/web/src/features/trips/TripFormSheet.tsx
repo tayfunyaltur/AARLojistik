@@ -53,7 +53,7 @@ export interface TripFormSheetProps {
   onSuccess?: (saved: TripRecord) => void;
 }
 
-type ActivePicker = 'customer' | 'route' | 'vehicle' | 'driver' | null;
+type ActivePicker = 'customer' | 'route' | 'vehicle' | 'driver' | 'fuelCari' | null;
 
 interface TripFormValues {
   tripDate: string;
@@ -72,6 +72,10 @@ interface TripFormValues {
   vatRate: VatRate;
   withholdMode: WithholdMode;
   driverBonus: number | null;
+  fuelAmount: number | null;
+  fuelCariId: string;
+  fuelReceiptNo: string;
+  fuelIsInvoiced: boolean;
   status: TripStatus;
   notes: string;
 }
@@ -130,6 +134,10 @@ function createInitialValues(trip?: TripRecord | null): TripFormValues {
       vatRate: 20,
       withholdMode: WithholdMode.AUTO,
       driverBonus: null,
+      fuelAmount: null,
+      fuelCariId: '',
+      fuelReceiptNo: '',
+      fuelIsInvoiced: false,
       status: TripStatus.PLANNED,
       notes: '',
     };
@@ -152,6 +160,10 @@ function createInitialValues(trip?: TripRecord | null): TripFormValues {
     vatRate: trip.vatRate,
     withholdMode: trip.withholdMode,
     driverBonus: trip.driverBonus ?? null,
+    fuelAmount: trip.fuelAmount ?? null,
+    fuelCariId: trip.fuelCariId ?? '',
+    fuelReceiptNo: trip.fuelReceiptNo ?? '',
+    fuelIsInvoiced: trip.fuelIsInvoiced ?? false,
     status: normalizeTripStatus(trip.status),
     notes: trip.notes ?? '',
   };
@@ -174,6 +186,8 @@ export function TripFormSheet({
   const destinationInputId = useId();
   const waybillInputId = useId();
   const cargoInputId = useId();
+  const fuelReceiptInputId = useId();
+  const fuelInvoicedInputId = useId();
   const notesInputId = useId();
 
   const [values, setValues] = useState<TripFormValues>(() =>
@@ -250,6 +264,11 @@ export function TripFormSheet({
   const selectedDriver = useMemo(
     () => drivers.find((item) => item.id === values.driverId) ?? null,
     [drivers, values.driverId],
+  );
+
+  const selectedFuelCari = useMemo(
+    () => customers.find((item) => item.id === values.fuelCariId) ?? null,
+    [customers, values.fuelCariId],
   );
 
   const customerOptions = useMemo<SearchableSheetOption[]>(
@@ -363,6 +382,9 @@ export function TripFormSheet({
   };
 
   const handleSelectRoute = (option: SearchableSheetOption) => {
+    if (isLocked) {
+      return;
+    }
     const route = routes.find((item) => item.id === option.value);
     if (!route) {
       return;
@@ -428,62 +450,76 @@ export function TripFormSheet({
     const driverId = values.driverId.trim() || null;
     const routeId = values.routeId.trim() || null;
 
-    if (!values.tripDate) {
-      setValidationError('Sefer tarihi zorunludur.');
-      return;
-    }
-    if (!values.customerId) {
-      setValidationError('Müşteri seçimi zorunludur.');
-      return;
-    }
-    if (!vehicleId) {
-      setValidationError(
-        'Kayıtlı bir araç seçin veya sistemde tanımlı bir plaka girin.',
-      );
-      return;
-    }
-    if (!driverId) {
-      setValidationError('Sürücü seçimi zorunludur.');
-      return;
-    }
-    if (values.origin.trim().length < 2 || values.destination.trim().length < 2) {
-      setValidationError('Çıkış ve varış noktaları en az 2 karakter olmalıdır.');
-      return;
+    if (!isLocked) {
+      if (!values.tripDate) {
+        setValidationError('Sefer tarihi zorunludur.');
+        return;
+      }
+      if (!values.customerId) {
+        setValidationError('Müşteri seçimi zorunludur.');
+        return;
+      }
+      if (!vehicleId) {
+        setValidationError(
+          'Kayıtlı bir araç seçin veya sistemde tanımlı bir plaka girin.',
+        );
+        return;
+      }
+      if (!driverId) {
+        setValidationError('Sürücü seçimi zorunludur.');
+        return;
+      }
+      if (values.origin.trim().length < 2 || values.destination.trim().length < 2) {
+        setValidationError('Çıkış ve varış noktaları en az 2 karakter olmalıdır.');
+        return;
+      }
     }
 
     try {
       let saved: TripRecord;
 
       if (isEditing && trip) {
-        const updatePayload: UpdateTripDto = {
-          tripDate: values.tripDate,
-          vehicleId,
-          driverId,
-          routeId,
-          origin: values.origin.trim(),
-          destination: values.destination.trim(),
-          waybillNo: values.waybillNo.trim() || null,
-          cargoDescription: values.cargoDescription.trim() || null,
-          driverBonus: values.driverBonus,
-          notes: values.notes.trim() || null,
-          ...(!isLocked
-            ? {
-                customerId: values.customerId,
-                weightKg: values.weightKg,
-                ratePerKg: values.ratePerKg,
-                freightAmount: values.freightAmount,
-                vatRate: values.vatRate,
-                withholdMode: values.withholdMode,
-                status: values.status,
-              }
-            : {}),
-        };
+        const updatePayload: UpdateTripDto = isLocked
+          ? {
+              driverBonus: values.driverBonus,
+              fuelAmount: values.fuelAmount,
+              fuelCariId: values.fuelCariId || null,
+              fuelReceiptNo: values.fuelReceiptNo.trim() || null,
+              fuelIsInvoiced: values.fuelIsInvoiced,
+              notes: values.notes.trim() || null,
+            }
+          : {
+              tripDate: values.tripDate,
+              customerId: values.customerId,
+              vehicleId: vehicleId ?? undefined,
+              driverId: driverId ?? undefined,
+              routeId,
+              origin: values.origin.trim(),
+              destination: values.destination.trim(),
+              waybillNo: values.waybillNo.trim() || null,
+              cargoDescription: values.cargoDescription.trim() || null,
+              weightKg: values.weightKg,
+              ratePerKg: values.ratePerKg,
+              freightAmount: values.freightAmount,
+              vatRate: values.vatRate,
+              withholdMode: values.withholdMode,
+              driverBonus: values.driverBonus,
+              fuelAmount: values.fuelAmount,
+              fuelCariId: values.fuelCariId || null,
+              fuelReceiptNo: values.fuelReceiptNo.trim() || null,
+              fuelIsInvoiced: values.fuelIsInvoiced,
+              status: values.status,
+              notes: values.notes.trim() || null,
+            };
 
         saved = await updateTrip.mutateAsync({
           id: trip.id,
           data: updatePayload,
         });
       } else {
+        if (!vehicleId || !driverId) {
+          return;
+        }
         const createPayload: CreateTripDto = {
           tripDate: values.tripDate,
           customerId: values.customerId,
@@ -500,6 +536,10 @@ export function TripFormSheet({
           vatRate: values.vatRate,
           withholdMode: values.withholdMode,
           driverBonus: values.driverBonus,
+          fuelAmount: values.fuelAmount,
+          fuelCariId: values.fuelCariId || null,
+          fuelReceiptNo: values.fuelReceiptNo.trim() || null,
+          fuelIsInvoiced: values.fuelIsInvoiced,
           status: values.status,
           notes: values.notes.trim() || null,
         };
@@ -532,6 +572,10 @@ export function TripFormSheet({
   const routeLabel = selectedRoute
     ? `${selectedRoute.origin} → ${selectedRoute.destination}`
     : 'Kayıtlı güzergâh seç (opsiyonel)';
+  const fuelCariLabel =
+    selectedFuelCari?.name ??
+    trip?.fuelCariName ??
+    'Yakıt alınan cari seç (opsiyonel)';
 
   return createPortal(
     <>
@@ -598,8 +642,9 @@ export function TripFormSheet({
                     aria-hidden="true"
                   />
                   <p>
-                    Bu sefer faturalandırıldığı için kilitlidir. Müşteri, navlun
-                    tutarları, KDV, tevkifat ve durum alanları değiştirilemez.
+                    Bu sefer faturalandırıldığı için navlun ve fatura bilgileri
+                    kilitlendi. Şoför primi, sefer yakıt/cari mahsup ve not
+                    alanlarını güncelleyebilirsiniz.
                   </p>
                 </div>
               )}
@@ -619,6 +664,7 @@ export function TripFormSheet({
                     id={dateInputId}
                     type="date"
                     required
+                    disabled={isLocked}
                     value={values.tripDate}
                     onChange={(event) =>
                       setValues((prev) => ({
@@ -626,7 +672,7 @@ export function TripFormSheet({
                         tripDate: event.target.value,
                       }))
                     }
-                    className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                    className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                   />
                 </div>
 
@@ -678,9 +724,10 @@ export function TripFormSheet({
                   </span>
                   <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() => setActivePicker('route')}
                     aria-haspopup="dialog"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
                   >
                     <RouteIcon className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="max-w-[200px] truncate">{routeLabel}</span>
@@ -707,6 +754,7 @@ export function TripFormSheet({
                         id={originInputId}
                         type="text"
                         required
+                        disabled={isLocked}
                         placeholder="Örn. Gebze OSB"
                         value={values.origin}
                         onChange={(event) =>
@@ -715,7 +763,7 @@ export function TripFormSheet({
                             origin: event.target.value,
                           }))
                         }
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                       />
                     </div>
                   </div>
@@ -739,6 +787,7 @@ export function TripFormSheet({
                         id={destinationInputId}
                         type="text"
                         required
+                        disabled={isLocked}
                         placeholder="Örn. Ankara Kazan"
                         value={values.destination}
                         onChange={(event) =>
@@ -747,7 +796,7 @@ export function TripFormSheet({
                             destination: event.target.value,
                           }))
                         }
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                       />
                     </div>
                   </div>
@@ -1060,6 +1109,96 @@ export function TripFormSheet({
                 />
               </div>
 
+              <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+                <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  SEFER YAKIT / CARİ MAHSUP
+                </span>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <TurkishNumberInput
+                    label="Yakıt Tutarı"
+                    value={values.fuelAmount}
+                    onChange={(next) =>
+                      setValues((prev) => ({ ...prev, fuelAmount: next }))
+                    }
+                    prefix="₺"
+                    decimals={2}
+                    min={0}
+                    placeholder="0,00"
+                  />
+
+                  <div>
+                    <span className="mb-1.5 block text-sm font-medium text-slate-700">
+                      Yakıt Alınan Cari
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActivePicker('fuelCari')}
+                      aria-haspopup="dialog"
+                      className={clsx(
+                        'flex min-h-[44px] w-full items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-3 text-left text-sm transition-colors duration-150 hover:border-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900',
+                        values.fuelCariId ? 'text-slate-900' : 'text-slate-400',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Building2
+                          className="h-4 w-4 shrink-0 text-slate-400"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{fuelCariLabel}</span>
+                      </span>
+                      <ChevronRight
+                        className="h-4 w-4 shrink-0 text-slate-400"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+                  <div>
+                    <label
+                      htmlFor={fuelReceiptInputId}
+                      className="mb-1.5 block text-sm font-medium text-slate-700"
+                    >
+                      Fiş / Belge No
+                    </label>
+                    <input
+                      id={fuelReceiptInputId}
+                      type="text"
+                      placeholder="Örn. YKT-2026-00125"
+                      value={values.fuelReceiptNo}
+                      onChange={(event) =>
+                        setValues((prev) => ({
+                          ...prev,
+                          fuelReceiptNo: event.target.value,
+                        }))
+                      }
+                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                    />
+                  </div>
+
+                  <label
+                    htmlFor={fuelInvoicedInputId}
+                    className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition-colors duration-150 hover:border-slate-400"
+                  >
+                    <input
+                      id={fuelInvoicedInputId}
+                      type="checkbox"
+                      checked={values.fuelIsInvoiced}
+                      onChange={(event) =>
+                        setValues((prev) => ({
+                          ...prev,
+                          fuelIsInvoiced: event.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-2 focus:ring-slate-900"
+                    />
+                    <span>Faturalı (%20 KDV)</span>
+                  </label>
+                </div>
+              </div>
+
               <div>
                 <label
                   htmlFor={notesInputId}
@@ -1173,6 +1312,29 @@ export function TripFormSheet({
         onRetry={() => {
           void driversQuery.refetch();
         }}
+      />
+
+      <SearchableBottomSheet
+        open={activePicker === 'fuelCari'}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setActivePicker(null);
+        }}
+        title="Yakıt Alınan Cari Seç"
+        description="Sefer yakıtının mahsup edileceği cari hesabı seçin."
+        options={customerOptions}
+        selectedValue={values.fuelCariId || null}
+        onSelect={(option) => {
+          setValues((prev) => ({ ...prev, fuelCariId: option.value }));
+          setValidationError(null);
+        }}
+        searchPlaceholder="Cari adı veya vergi no ara..."
+        isLoading={customersQuery.isLoading}
+        error={customersQuery.error?.message ?? null}
+        onRetry={() => {
+          void customersQuery.refetch();
+        }}
+        allowClear
+        onClear={() => setValues((prev) => ({ ...prev, fuelCariId: '' }))}
       />
     </>,
     document.body,
