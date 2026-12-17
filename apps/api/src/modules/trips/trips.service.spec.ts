@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  CustomerPaymentDirection,
   CustomerPaymentMethod,
   ExpenseAutoSourceType,
   ExpenseCategory,
   ExpenseDocType,
+  ExpensePaymentMethod,
+  ExpensePaymentStatus,
   ExpenseType,
   PaymentStatusLabel,
   TripStatus,
@@ -532,6 +535,10 @@ interface StoredExpense {
   docType: ExpenseDocType;
   vatAmount: number;
   amount: number;
+  paymentStatus?: ExpensePaymentStatus;
+  paymentMethod?: ExpensePaymentMethod | null;
+  paidAt?: Date | null;
+  cariId?: string | null;
   vehicleId: string | null;
   plateRef: string | null;
   tripId: string | null;
@@ -547,6 +554,7 @@ interface StoredCustomerPayment {
   customerId: string;
   paymentDate: Date;
   amount: number;
+  direction?: CustomerPaymentDirection;
   paymentMethod: CustomerPaymentMethod;
   tripId: string | null;
   linkedExpenseId: string | null;
@@ -1164,5 +1172,135 @@ describe('TripsService automated trip expenses and fuel-offset lifecycle', () =>
       (error: unknown) =>
         error instanceof BadRequestException && error.getStatus() === 400,
     );
+  });
+
+  it('permits updating driverBonus, fuel fields, and loadDesc on an invoiced trip with unchanged locked fields and atomically syncs expenses and FUEL_OFFSET payment', async () => {
+    const { service, trips, expenses, payments, prismaMock } =
+      createAutoRecordsHarness();
+
+    const invoicedTrip = makeTripRecord({
+      id: 'trip-invoiced-1',
+      tripNo: 'NK-2026-000105',
+      tripDate: new Date('2026-03-15T00:00:00.000+03:00'),
+      customerId: 'cust-dorteller',
+      customer: { id: 'cust-dorteller', name: 'Dörteller' },
+      vehicleId: 'veh-34abc123',
+      plateSnapshot: '34 ABC 123',
+      vehicle: { id: 'veh-34abc123', plate: '34 ABC 123' },
+      driverId: 'drv-mehmet',
+      driverNameSnapshot: 'Mehmet Yılmaz',
+      driver: { id: 'drv-mehmet', name: 'Mehmet Yılmaz' },
+      fromLocation: 'İstanbul',
+      toLocation: 'Ankara',
+      routeId: null,
+      route: null,
+      weightKg: 10000,
+      ratePerKg: 1.5,
+      freightAmount: 15000,
+      vatRate: 20,
+      withholdMode: WithholdMode.AUTO,
+      status: TripStatus.COMPLETED,
+      invoiceId: 'inv-2026-105',
+      invoice: {
+        id: 'inv-2026-105',
+        invoiceNo: 'FTR-2026-105',
+        invoiceDate: new Date('2026-03-16T00:00:00.000Z'),
+        paymentStatusLabel: PaymentStatusLabel.UNPAID,
+      },
+    });
+    trips.set(invoicedTrip.id, invoicedTrip);
+
+    const updated = await service.update(
+      invoicedTrip.id,
+      {
+        customerId: 'cust-dorteller',
+        tripDate: '2026-03-15',
+        fromLocation: 'İstanbul',
+        toLocation: 'Ankara',
+        freightAmount: 15000,
+        vatRate: 20,
+        withholdMode: WithholdMode.AUTO,
+        status: TripStatus.COMPLETED,
+        loadDesc: 'Fatura sonrası güncellenmiş irsaliye notu',
+        driverBonus: 1850,
+        fuelAmount: 9600,
+        fuelCustomerId: 'cust-dorteller',
+        fuelDocNo: 'YKT-2026-88',
+        fuelInvoiced: true,
+      },
+      'user-ops',
+    );
+
+    assert.equal(prismaMock.$transaction.mock.callCount(), 1);
+    assert.equal(updated.isInvoiced, true);
+    assert.equal(updated.loadDesc, 'Fatura sonrası güncellenmiş irsaliye notu');
+    assert.equal(updated.driverBonus, 1850);
+    assert.equal(updated.fuelAmount, 9600);
+    assert.equal(updated.fuelCustomerId, 'cust-dorteller');
+    assert.equal(updated.fuelDocNo, 'YKT-2026-88');
+    assert.equal(updated.fuelInvoiced, true);
+
+    assert.equal(expenses.length, 2);
+    const bonusExpense = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_DRIVER_BONUS,
+    )!;
+    assert.equal(bonusExpense.category, ExpenseCategory.SOFOR_GIDERI);
+    assert.equal(bonusExpense.amount, 1850);
+    assert.equal(bonusExpense.paymentStatus, ExpensePaymentStatus.ODENDI);
+    assert.equal(bonusExpense.cariId, null);
+
+    const fuelExpense = expenses.find(
+      (item) => item.autoSourceType === ExpenseAutoSourceType.TRIP_FUEL,
+    )!;
+    assert.equal(fuelExpense.category, ExpenseCategory.YAKIT);
+    assert.equal(fuelExpense.docType, ExpenseDocType.INVOICED);
+    assert.equal(fuelExpense.amount, 9600);
+    assert.equal(fuelExpense.vatAmount, 1600);
+    assert.equal(fuelExpense.paymentStatus, ExpensePaymentStatus.ODENDI);
+    assert.equal(fuelExpense.paymentMethod, ExpensePaymentMethod.CARI_MAHSUP);
+    assert.equal(fuelExpense.cariId, null);
+    assert.equal(fuelExpense.firmName, 'Dörteller');
+    assert.equal(fuelExpense.invoiceNo, 'YKT-2026-88');
+
+    assert.equal(payments.length, 1);
+    const fuelOffset = payments[0]!;
+    assert.equal(fuelOffset.customerId, 'cust-dorteller');
+    assert.equal(fuelOffset.direction, CustomerPaymentDirection.INCOMING);
+    assert.equal(fuelOffset.paymentMethod, CustomerPaymentMethod.FUEL_OFFSET);
+    assert.equal(fuelOffset.amount, 9600);
+    assert.equal(fuelOffset.tripId, invoicedTrip.id);
+    assert.equal(fuelOffset.linkedExpenseId, fuelExpense.id);
+
+    await service.update(
+      invoicedTrip.id,
+      {
+        fuelCustomerId: 'cust-anadolu',
+        fuelInvoiced: false,
+        fuelDocNo: 'FIS-99',
+        driverBonus: 2100,
+      },
+      'user-ops',
+    );
+
+    assert.equal(expenses.length, 2);
+    assert.equal(payments.length, 1);
+    assert.equal(bonusExpense.amount, 2100);
+    assert.equal(fuelExpense.docType, ExpenseDocType.UNINVOICED);
+    assert.equal(fuelExpense.vatAmount, 0);
+    assert.equal(fuelExpense.firmName, 'Anadolu Lojistik');
+    assert.equal(fuelExpense.invoiceNo, 'FIS-99');
+    assert.equal(payments[0]!.customerId, 'cust-anadolu');
+    assert.equal(payments[0]!.note, 'NK-2026-000105 nolu sefer yakıt mahsubu (FIS-99)');
+
+    await assert.rejects(
+      () =>
+        service.update(invoicedTrip.id, {
+          freightAmount: 16500,
+          driverBonus: 2500,
+        }),
+      (error: unknown) =>
+        error instanceof BadRequestException && error.getStatus() === 400,
+    );
+    assert.equal(bonusExpense.amount, 2100);
   });
 });
