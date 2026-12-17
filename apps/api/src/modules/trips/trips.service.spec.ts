@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  CustomerPaymentDirection,
+  CustomerPaymentMethod,
+  ExpenseCategory,
+  ExpenseDocType,
+  ExpensePaymentStatus,
+  ExpenseType,
   PaymentStatusLabel,
   TripStatus,
 } from '@aar/database';
@@ -29,10 +35,17 @@ interface TripRecordFixture {
   withholdMode: string;
   status: TripStatus;
   invoiceId: string | null;
+  driverBonus: number | null;
+  fuelAmount: number | null;
+  fuelCariId: string | null;
+  fuelReceiptNo: string | null;
+  fuelIsInvoiced: boolean;
+  notes: string | null;
   createdById: string | null;
   createdAt: Date;
   updatedAt: Date;
   customer: { id: string; name: string };
+  fuelCari: { id: string; name: string } | null;
   route: {
     id: string;
     fromLocation: string;
@@ -58,7 +71,16 @@ interface TripsTxMock {
   driver: { findUnique: ReturnType<typeof mock.fn> };
   tripSequence: { update: ReturnType<typeof mock.fn> };
   invoice: { deleteMany: ReturnType<typeof mock.fn> };
-  expense: { deleteMany: ReturnType<typeof mock.fn> };
+  expense: {
+    findFirst: ReturnType<typeof mock.fn>;
+    create: ReturnType<typeof mock.fn>;
+    update: ReturnType<typeof mock.fn>;
+    deleteMany: ReturnType<typeof mock.fn>;
+  };
+  customerPayment: {
+    upsert: ReturnType<typeof mock.fn>;
+    deleteMany: ReturnType<typeof mock.fn>;
+  };
   trip: {
     create: ReturnType<typeof mock.fn>;
     findUnique: ReturnType<typeof mock.fn>;
@@ -91,10 +113,17 @@ function makeTripRecord(
     withholdMode: WithholdMode.AUTO,
     status: TripStatus.COMPLETED,
     invoiceId: overrides.invoice?.id ?? null,
+    driverBonus: null,
+    fuelAmount: null,
+    fuelCariId: null,
+    fuelReceiptNo: null,
+    fuelIsInvoiced: false,
+    notes: null,
     createdById: 'user-ops',
     createdAt: now,
     updatedAt: now,
     customer: { id: 'cust-marmara', name: 'Marmara Lojistik A.Ş.' },
+    fuelCari: null,
     route: {
       id: 'route-ist-ank',
       fromLocation: 'İstanbul',
@@ -118,7 +147,16 @@ function createTripsHarness() {
     driver: { findUnique: mock.fn() },
     tripSequence: { update: mock.fn() },
     invoice: { deleteMany: mock.fn() },
-    expense: { deleteMany: mock.fn() },
+    expense: {
+      findFirst: mock.fn(),
+      create: mock.fn(),
+      update: mock.fn(),
+      deleteMany: mock.fn(),
+    },
+    customerPayment: {
+      upsert: mock.fn(),
+      deleteMany: mock.fn(),
+    },
     trip: {
       create: mock.fn(),
       findUnique: mock.fn(),
@@ -490,5 +528,322 @@ describe('TripsService locked (invoiced) trip protection', () => {
     assert.equal(uninvoicedTrip.cargoDescription, null);
     assert.equal(uninvoicedTrip.invoiceId, null);
     assert.equal(uninvoicedTrip.isInvoiced, false);
+  });
+});
+
+describe('TripsService operational cost sync on invoiced trips', () => {
+  const invoicedTripInvoice = {
+    id: 'inv-2026-01',
+    invoiceNo: 'FTR-2026-001',
+    invoiceDate: new Date('2026-03-16T00:00:00.000Z'),
+    paymentStatusLabel: PaymentStatusLabel.UNPAID,
+  };
+
+  it('rejects tripDate, origin/destination, and routeId changes on an invoiced trip', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({ invoice: invoicedTripInvoice }),
+      invoice: { id: 'inv-2026-01' },
+    };
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    await assert.rejects(
+      () => service.update('trip-1', { tripDate: '2026-03-20' }),
+      BadRequestException,
+    );
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    await assert.rejects(
+      () => service.update('trip-1', { fromLocation: 'Bursa' }),
+      BadRequestException,
+    );
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    await assert.rejects(
+      () => service.update('trip-1', { routeId: 'route-other' }),
+      BadRequestException,
+    );
+
+    assert.equal(txMock.trip.update.mock.callCount(), 0);
+  });
+
+  it('allows updating operational cost fields and notes on an invoiced trip and syncs bonus, invoiced fuel VAT, and fuel offset', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({ invoice: invoicedTripInvoice }),
+      invoice: { id: 'inv-2026-01' },
+    };
+    const updatedTrip = makeTripRecord({
+      invoice: invoicedTripInvoice,
+      driverBonus: 1500,
+      fuelAmount: 12000,
+      fuelCariId: 'cari-opet',
+      fuelCari: { id: 'cari-opet', name: 'Opet Petrolcülük A.Ş.' },
+      fuelReceiptNo: 'YKT-2026-441',
+      fuelIsInvoiced: true,
+      notes: 'Gece teslimatı ek harcırah onaylandı',
+    });
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    txMock.customer.findUnique.mock.mockImplementationOnce(async () => ({
+      id: 'cari-opet',
+    }));
+    txMock.trip.update.mock.mockImplementationOnce(async () => updatedTrip);
+    txMock.expense.findFirst.mock.mockImplementation(async () => null);
+
+    const result = await service.update(
+      'trip-1',
+      {
+        driverBonus: 1500,
+        fuelAmount: 12000,
+        fuelCariId: 'cari-opet',
+        fuelReceiptNo: 'YKT-2026-441',
+        fuelIsInvoiced: true,
+        notes: 'Gece teslimatı ek harcırah onaylandı',
+      },
+      'user-accountant',
+    );
+
+    assert.equal(result.isInvoiced, true);
+    assert.equal(result.driverBonus, 1500);
+    assert.equal(result.fuelAmount, 12000);
+    assert.equal(result.fuelCariId, 'cari-opet');
+    assert.equal(result.fuelCariName, 'Opet Petrolcülük A.Ş.');
+    assert.equal(result.fuelReceiptNo, 'YKT-2026-441');
+    assert.equal(result.fuelIsInvoiced, true);
+    assert.equal(result.notes, 'Gece teslimatı ek harcırah onaylandı');
+
+    assert.equal(txMock.expense.create.mock.callCount(), 2);
+
+    const bonusCreate = txMock.expense.create.mock.calls[0]?.arguments[0] as {
+      data: Record<string, unknown>;
+    };
+    assert.deepEqual(bonusCreate.data, {
+      expenseDate: updatedTrip.tripDate,
+      type: ExpenseType.EXPENSE,
+      category: ExpenseCategory.SOFOR_GIDERI,
+      docType: ExpenseDocType.UNINVOICED,
+      amount: 1500,
+      vatAmount: 0,
+      vehicleId: 'veh-34abc123',
+      plateRef: '34 ABC 123',
+      paymentStatus: ExpensePaymentStatus.ODENDI,
+      paymentMethod: CustomerPaymentMethod.NAKIT,
+      paidAt: updatedTrip.tripDate,
+      description: 'Sefer Sürücü Primi (NK-2026-000001)',
+      tripId: 'trip-1',
+      autoSource: 'TRIP_DRIVER_BONUS',
+      createdById: 'user-accountant',
+    });
+
+    const fuelCreate = txMock.expense.create.mock.calls[1]?.arguments[0] as {
+      data: Record<string, unknown>;
+    };
+    assert.deepEqual(fuelCreate.data, {
+      expenseDate: updatedTrip.tripDate,
+      type: ExpenseType.EXPENSE,
+      category: ExpenseCategory.YAKIT,
+      docType: ExpenseDocType.INVOICED,
+      amount: 12000,
+      vatAmount: 2000,
+      cariId: 'cari-opet',
+      firmName: 'Opet Petrolcülük A.Ş.',
+      invoiceNo: 'YKT-2026-441',
+      vehicleId: 'veh-34abc123',
+      plateRef: '34 ABC 123',
+      paymentStatus: ExpensePaymentStatus.ODENDI,
+      paymentMethod: CustomerPaymentMethod.CARI_MAHSUP,
+      paidAt: updatedTrip.tripDate,
+      description: 'Sefer Yakıt Gideri (NK-2026-000001)',
+      tripId: 'trip-1',
+      autoSource: 'TRIP_FUEL',
+      createdById: 'user-accountant',
+    });
+
+    assert.equal(txMock.customerPayment.upsert.mock.callCount(), 1);
+    const offsetUpsert = txMock.customerPayment.upsert.mock.calls[0]
+      ?.arguments[0] as {
+      where: { sourceTripId: string };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    };
+    assert.deepEqual(offsetUpsert.where, { sourceTripId: 'trip-1' });
+    assert.equal(offsetUpsert.create.customerId, 'cari-opet');
+    assert.equal(offsetUpsert.create.direction, CustomerPaymentDirection.INCOMING);
+    assert.equal(
+      offsetUpsert.create.paymentMethod,
+      CustomerPaymentMethod.CARI_MAHSUP,
+    );
+    assert.equal(offsetUpsert.create.amount, 12000);
+    assert.equal(offsetUpsert.create.referenceNo, 'YKT-2026-441');
+    assert.equal(offsetUpsert.create.sourceTripId, 'trip-1');
+    assert.equal(offsetUpsert.update.amount, 12000);
+  });
+
+  it('idempotently updates existing TRIP_DRIVER_BONUS and TRIP_FUEL expenses instead of duplicating them', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({
+        invoice: invoicedTripInvoice,
+        driverBonus: 1500,
+        fuelAmount: 12000,
+        fuelCariId: 'cari-opet',
+        fuelIsInvoiced: true,
+      }),
+      invoice: { id: 'inv-2026-01' },
+    };
+    const updatedTrip = makeTripRecord({
+      invoice: invoicedTripInvoice,
+      driverBonus: 2000,
+      fuelAmount: 9600,
+      fuelCariId: 'cari-opet',
+      fuelCari: { id: 'cari-opet', name: 'Opet Petrolcülük A.Ş.' },
+      fuelReceiptNo: 'YKT-2026-442',
+      fuelIsInvoiced: false,
+    });
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    txMock.trip.update.mock.mockImplementationOnce(async () => updatedTrip);
+    txMock.expense.findFirst.mock.mockImplementationOnce(
+      async () => ({ id: 'exp-bonus-existing' }),
+      0,
+    );
+    txMock.expense.findFirst.mock.mockImplementationOnce(
+      async () => ({ id: 'exp-fuel-existing' }),
+      1,
+    );
+
+    await service.update('trip-1', {
+      driverBonus: 2000,
+      fuelAmount: 9600,
+      fuelReceiptNo: 'YKT-2026-442',
+      fuelIsInvoiced: false,
+    });
+
+    assert.equal(txMock.expense.create.mock.callCount(), 0);
+    assert.equal(txMock.expense.update.mock.callCount(), 2);
+
+    const bonusUpdate = txMock.expense.update.mock.calls[0]?.arguments[0] as {
+      where: { id: string };
+      data: { amount: number; vatAmount: number };
+    };
+    assert.equal(bonusUpdate.where.id, 'exp-bonus-existing');
+    assert.equal(bonusUpdate.data.amount, 2000);
+
+    const fuelUpdate = txMock.expense.update.mock.calls[1]?.arguments[0] as {
+      where: { id: string };
+      data: { amount: number; vatAmount: number; docType: ExpenseDocType };
+    };
+    assert.equal(fuelUpdate.where.id, 'exp-fuel-existing');
+    assert.equal(fuelUpdate.data.amount, 9600);
+    assert.equal(fuelUpdate.data.vatAmount, 0);
+    assert.equal(fuelUpdate.data.docType, ExpenseDocType.UNINVOICED);
+
+    assert.equal(txMock.customerPayment.upsert.mock.callCount(), 1);
+  });
+
+  it('deletes TRIP_FUEL expense and fuel offset payment when fuelAmount is cleared', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({
+        invoice: invoicedTripInvoice,
+        driverBonus: 1200,
+        fuelAmount: 8400,
+        fuelCariId: 'cari-opet',
+      }),
+      invoice: { id: 'inv-2026-01' },
+    };
+    const clearedTrip = makeTripRecord({
+      invoice: invoicedTripInvoice,
+      driverBonus: null,
+      fuelAmount: null,
+      fuelCariId: 'cari-opet',
+      fuelCari: { id: 'cari-opet', name: 'Opet Petrolcülük A.Ş.' },
+    });
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    txMock.trip.update.mock.mockImplementationOnce(async () => clearedTrip);
+
+    await service.update('trip-1', {
+      driverBonus: null,
+      fuelAmount: null,
+    });
+
+    assert.equal(txMock.expense.create.mock.callCount(), 0);
+    assert.equal(txMock.customerPayment.upsert.mock.callCount(), 0);
+    assert.deepEqual(
+      txMock.expense.deleteMany.mock.calls.map((c) => c.arguments[0]),
+      [
+        { where: { tripId: 'trip-1', autoSource: 'TRIP_DRIVER_BONUS' } },
+        { where: { tripId: 'trip-1', autoSource: 'TRIP_FUEL' } },
+      ],
+    );
+    assert.deepEqual(txMock.customerPayment.deleteMany.mock.calls[0]?.arguments, [
+      { where: { sourceTripId: 'trip-1' } },
+    ]);
+  });
+
+  it('deletes fuel offset payment while keeping cash TRIP_FUEL expense when fuelCariId is cleared', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({
+        invoice: invoicedTripInvoice,
+        fuelAmount: 6000,
+        fuelCariId: 'cari-opet',
+        fuelIsInvoiced: true,
+      }),
+      invoice: { id: 'inv-2026-01' },
+    };
+    const cashFuelTrip = makeTripRecord({
+      invoice: invoicedTripInvoice,
+      fuelAmount: 6000,
+      fuelCariId: null,
+      fuelCari: null,
+      fuelIsInvoiced: true,
+    });
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    txMock.trip.update.mock.mockImplementationOnce(async () => cashFuelTrip);
+    txMock.expense.findFirst.mock.mockImplementationOnce(async () => ({
+      id: 'exp-fuel-existing',
+    }));
+
+    await service.update('trip-1', {
+      fuelCariId: null,
+    });
+
+    assert.equal(txMock.expense.update.mock.callCount(), 1);
+    const fuelUpdate = txMock.expense.update.mock.calls[0]?.arguments[0] as {
+      data: {
+        cariId: string | null;
+        paymentMethod: CustomerPaymentMethod;
+        vatAmount: number;
+      };
+    };
+    assert.equal(fuelUpdate.data.cariId, null);
+    assert.equal(fuelUpdate.data.paymentMethod, CustomerPaymentMethod.NAKIT);
+    assert.equal(fuelUpdate.data.vatAmount, 1000);
+
+    assert.equal(txMock.customerPayment.upsert.mock.callCount(), 0);
+    assert.deepEqual(txMock.customerPayment.deleteMany.mock.calls[0]?.arguments, [
+      { where: { sourceTripId: 'trip-1' } },
+    ]);
+  });
+
+  it('throws NotFoundException when fuelCariId does not exist', async () => {
+    const { service, txMock } = createTripsHarness();
+    const lockedTrip = {
+      ...makeTripRecord({ invoice: invoicedTripInvoice }),
+      invoice: { id: 'inv-2026-01' },
+    };
+
+    txMock.trip.findUnique.mock.mockImplementationOnce(async () => lockedTrip);
+    txMock.customer.findUnique.mock.mockImplementationOnce(async () => null);
+
+    await assert.rejects(
+      () => service.update('trip-1', { fuelCariId: 'cari-missing' }),
+      NotFoundException,
+    );
+    assert.equal(txMock.trip.update.mock.callCount(), 0);
   });
 });
